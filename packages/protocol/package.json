@@ -1,0 +1,6 @@
+{
+  "name": "@obsidian-collab/protocol",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts"
+}

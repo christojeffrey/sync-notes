@@ -1,0 +1,26 @@
+{
+  "name": "obsidian-collab",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "server": "bun run --cwd packages/server start",
+    "build:plugin": "bun run --cwd packages/plugin build",
+    "dev:vaults": "bun scripts/create-dev-vaults.ts",
+    "test": "bun test",
+    "typecheck": "tsc -p packages/protocol && tsc -p packages/server && tsc -p packages/plugin",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "lib0": "^0.2.121",
+    "y-protocols": "^1.0.7",
+    "yjs": "^13.6.33"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/bun": "^1.4.5",
+    "eslint": "^10.17.0",
+    "typescript": "~5.9",
+    "typescript-eslint": "^8.75.0"
+  }
+}
