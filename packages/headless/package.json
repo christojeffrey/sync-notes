@@ -1,0 +1,15 @@
+{
+  "name": "@obsidian-collab/headless",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun src/main.ts"
+  },
+  "dependencies": {
+    "@obsidian-collab/plugin": "workspace:*",
+    "@obsidian-collab/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@obsidian-collab/server": "workspace:*"
+  }
+}

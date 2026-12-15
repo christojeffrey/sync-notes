@@ -80,3 +80,7 @@ bun run typecheck
 | `packages/protocol` | The message frames, the folder doc (file id to path), the disk plan and the text diff |
 | `packages/server` | The relay: secret check, one Yjs doc per room, updates stored in SQLite |
 | `packages/plugin` | The Obsidian plugin: WebSocket connection, folder sync, editor binding |
+
+## Sync a computer without Obsidian
+
+`packages/headless` keeps a plain folder in sync, for example on a Raspberry Pi that has no Obsidian. Its [README](packages/headless/README.md) has the service file and the settings.
