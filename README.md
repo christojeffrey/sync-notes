@@ -1,14 +1,16 @@
 # Obsidian Collab
 
-An Obsidian plugin that syncs one vault folder live between your devices, through a small relay server that you run.
+An Obsidian plugin that syncs a vault, or one folder of it, live between your devices, through a small relay server that you run.
 
 Each device keeps a full copy of the folder in IndexedDB, so you can edit offline. When a device reconnects, its edits merge with the edits of the other devices through Yjs. Typing shows up in the other device's open editor with a cursor that carries the device name.
 
 ## What syncs
 
-- Every `.md` note in the shared folder and its subfolders: create, edit, rename, move and delete.
-- A deleted note goes to the vault's `.trash` folder on the other devices.
-- Attachments, other file types and empty folders do not sync.
+- Every `.md` note in the shared folder and its subfolders: create, edit, rename, move and delete. Leave the folder setting empty to share the whole vault.
+- Notes in a folder whose name starts with a dot, such as `.obsidian` or `.trash`, do not sync.
+- Every other file, such as an image or a PDF, syncs as an attachment: the relay keeps its bytes in `packages/server/data/blobs`, named by their SHA-256 hash. When two devices change one attachment at the same time, one version wins and the other is lost.
+- A deleted file goes to the vault's `.trash` folder on the other devices.
+- Empty folders do not sync.
 
 ## Start the server
 
@@ -50,8 +52,10 @@ SYNC_SECRET=dev-secret bun run server
 ## Use it on your own devices
 
 1. In each vault, create the folder `.obsidian/plugins/collab/`. Copy `main.js` and `manifest.json` from the plugin package into it, and enable Collab under Community plugins.
-2. On the first device, set the server URL, the secret, a device name and the folder to share, then click Connect. The plugin uploads the notes of that folder.
-3. On each other device, use the same server URL and secret and a new device name. Pick a folder that is empty or does not exist yet. The plugin refuses a folder that already has notes, because two copies of one note would merge into doubled text.
+2. On the first device, set the server URLs, the secret, a device name and the folder to share, or leave the folder empty to share the whole vault. Then click Connect. The plugin uploads the notes.
+3. On each other device, use the same server URLs and secret and a new device name. Pick a folder that is empty or does not exist yet, or, for the whole vault, start from a new vault with no notes. The plugin refuses a folder or vault that already has notes, because two copies of one note would merge into doubled text.
+
+The server URLs setting takes several addresses of one relay, separated by commas, such as `ws://100.104.9.30:8787, ws://pi.local:8787`. The plugin connects to the first one. When a connection fails, does not open within 5 seconds, or drops, it tries the next one.
 
 Obsidian keeps the secret in its secret storage, not in the vault, so a vault sync tool does not copy it.
 
