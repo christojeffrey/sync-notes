@@ -24,16 +24,16 @@ export class SyncLoop {
       this.changedPaths.add(changedPath ?? "");
       this.wake?.();
     });
-    this.folderMirror.onDocChange = () => {
+    this.folderMirror.start(() => {
       this.isDocChanged = true;
       this.wake?.();
-    };
-    this.folderMirror.start();
+    });
     let hasSynced = false;
     let isScanNeeded = true;
     let lastScanMillis = 0;
     while (!this.isStopped) {
       isScanNeeded ||= [...this.changedPaths].some((path) => this.folderMirror.isChangedOnDisk(path));
+      isScanNeeded ||= this.folderMirror.hasUnconfirmedChanges;
       isScanNeeded ||= Date.now() - lastScanMillis >= FULL_SCAN_INTERVAL_MILLIS;
       this.changedPaths.clear();
       this.isDocChanged = false;
@@ -42,14 +42,14 @@ export class SyncLoop {
         if (isScanNeeded) {
           lastScanMillis = Date.now();
         }
-        isScanNeeded = this.folderMirror.hasUnconfirmedChanges;
-        if (!hasSynced) {
+        isScanNeeded = false;
+        if (!hasSynced && this.folderMirror.hasReceivedAllNotes) {
           hasSynced = true;
           this.onFirstSync();
         }
       }
       await Bun.sleep(PASS_GAP_MILLIS);
-      if (!isSynced || !isScanNeeded) {
+      if (!isSynced || !this.folderMirror.hasUnconfirmedChanges) {
         await this.waitForChange();
       }
     }
