@@ -26,6 +26,14 @@ SYNC_SECRET=pick-a-long-secret bun run server
 
 The server listens on port 8787 (set `PORT` to change it) and keeps the notes in `packages/server/data/sync.sqlite`. On a VPS, put Caddy or nginx in front of it for TLS and use a `wss://` URL in the plugin.
 
+Anyone who has the secret can read and change all notes, and the plugin sends the secret as soon as it connects. Use a `wss://` URL or a Tailscale address when a device leaves your home network. With `ws://pi.local:8787`, any computer on a foreign network can answer to that name and receive the secret.
+
+### Recover notes
+
+- **Restoring `sync.sqlite` alone does not undo deletes.** Every device remembers them and sends them to the relay again. Move the files back from a `.trash` folder instead, as the [README of the headless client](packages/headless/README.md#undo-a-mass-delete) shows. The device sends them as new files.
+- **When the relay loses its data**, each device sends its notes again when it connects. The headless client also sends the attachments again.
+- **When the log says that a doc cannot be loaded**, stop the relay, make a copy of `data/sync.sqlite` with its `-wal` file, and delete the rows of that doc from the table `doc_updates`. Then start the relay. Each device that still has the note sends it again.
+
 ## Try it with two vaults on one computer
 
 1. Build the plugin and create two test vaults. Vault A has the note `Shared/Welcome.md`, and Vault B is empty.
