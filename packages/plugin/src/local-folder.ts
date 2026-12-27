@@ -1,0 +1,140 @@
+import { type App, TFile, type TAbstractFile, TFolder, normalizePath } from "obsidian";
+import { findFreeConflictPath, isNotePath } from "@obsidian-collab/protocol";
+import { hashBytes } from "./blob-transfer";
+
+const TRASH_FOLDER_PATH = ".trash";
+
+/** Another program or an editor changed the file after this device last read it. */
+export class LocalFileChangedError extends Error {}
+
+/** The files of the shared vault folder. Every path that goes in or out is relative to that folder. */
+export class LocalFolder {
+  constructor(
+    private readonly app: App,
+    private readonly folderPath: string,
+  ) {}
+
+  listPaths(): string[] {
+    return this.app.vault
+      .getFiles()
+      .map((file) => this.toRelativePath(file.path))
+      .filter((path) => path !== null);
+  }
+
+  hasFile(path: string): boolean {
+    return this.findFile(path) !== null;
+  }
+
+  /** Returns the text of a note, the hash of an attachment, or null when no file has this path. */
+  async readContent(path: string): Promise<string | null> {
+    if (!isNotePath(path)) {
+      const bytes = await this.readBytes(path);
+      return bytes === null ? null : hashBytes(bytes);
+    }
+    const file = this.findFile(path);
+    return file === null ? null : this.app.vault.read(file);
+  }
+
+  async readBytes(path: string): Promise<ArrayBuffer | null> {
+    const file = this.findFile(path);
+    return file === null ? null : this.app.vault.readBinary(file);
+  }
+
+  async createNote(path: string, text: string): Promise<void> {
+    await this.createParentFolders(path);
+    await this.app.vault.create(this.toVaultPath(path), text);
+  }
+
+  async createAttachment(path: string, bytes: ArrayBuffer): Promise<void> {
+    await this.createParentFolders(path);
+    await this.app.vault.createBinary(this.toVaultPath(path), bytes);
+  }
+
+  async replaceNoteText(path: string, oldText: string, newText: string): Promise<void> {
+    await this.app.vault.process(this.getFile(path), (currentText) => {
+      if (currentText !== oldText) {
+        throw new LocalFileChangedError(path);
+      }
+      return newText;
+    });
+  }
+
+  async replaceAttachment(path: string, bytes: ArrayBuffer): Promise<void> {
+    await this.app.vault.modifyBinary(this.getFile(path), bytes);
+  }
+
+  async moveFile(fromPath: string, toPath: string): Promise<void> {
+    await this.createParentFolders(toPath);
+    await this.app.vault.rename(this.getFile(fromPath), this.toVaultPath(toPath));
+  }
+
+  async trashFile(path: string): Promise<void> {
+    await this.app.vault.trash(this.getFile(path), false);
+  }
+
+  /** Leaves the note itself where it is, so its open tabs stay open. */
+  async copyTextToTrash(path: string, text: string): Promise<void> {
+    const { adapter } = this.app.vault;
+    if (!(await adapter.exists(TRASH_FOLDER_PATH))) {
+      await adapter.mkdir(TRASH_FOLDER_PATH);
+    }
+    const trashedFiles = await adapter.list(TRASH_FOLDER_PATH);
+    const takenPaths = new Set(trashedFiles.files);
+    const trashPath = `${TRASH_FOLDER_PATH}/${path.slice(path.lastIndexOf("/") + 1)}`;
+    await adapter.write(takenPaths.has(trashPath) ? findFreeConflictPath(trashPath, takenPaths) : trashPath, text);
+  }
+
+  /** Returns null for a path outside the shared folder and for a path in a dot folder. */
+  toRelativePath(vaultPath: string): string | null {
+    if (!vaultPath.startsWith(this.vaultPathPrefix)) {
+      return null;
+    }
+    const relativePath = vaultPath.slice(this.vaultPathPrefix.length);
+    return isSyncablePath(relativePath) ? relativePath : null;
+  }
+
+  /** The shared folder's vault path with a trailing slash, or "" when the whole vault is shared. */
+  private get vaultPathPrefix(): string {
+    const folderPath = normalizePath(this.folderPath);
+    return folderPath === "" || folderPath === "/" ? "" : `${folderPath}/`;
+  }
+
+  private toVaultPath(path: string): string {
+    return `${this.vaultPathPrefix}${path}`;
+  }
+
+  private findFile(path: string): TFile | null {
+    return this.app.vault.getFileByPath(this.toVaultPath(path));
+  }
+
+  private getFile(path: string): TFile {
+    const file = this.findFile(path);
+    if (file === null) {
+      throw new LocalFileChangedError(path);
+    }
+    return file;
+  }
+
+  private async createParentFolders(path: string): Promise<void> {
+    const vaultPath = this.toVaultPath(path);
+    const parentPath = vaultPath.slice(0, vaultPath.lastIndexOf("/"));
+    // The adapter also finds a folder whose name differs only in case, which getFolderByPath does not.
+    if (parentPath !== "" && !(await this.app.vault.adapter.exists(parentPath))) {
+      await this.app.vault.createFolder(parentPath);
+    }
+  }
+}
+
+/** .obsidian holds the settings of this device, .trash holds deleted files, and ".." leads out of the shared folder. */
+export function isSyncablePath(path: string): boolean {
+  return !path.split("/").some((pathPart) => pathPart.startsWith("."));
+}
+
+export function listFilesIn(folder: TFolder): TFile[] {
+  return folder.children.flatMap((child: TAbstractFile) => {
+    if (child instanceof TFolder) {
+      return listFilesIn(child);
+    }
+    return child instanceof TFile ? [child] : [];
+  });
+}

@@ -1,12 +1,45 @@
+import { StateField } from "@codemirror/state";
 import type { App } from "obsidian";
 
 export class TFile {
-  constructor(readonly path: string) {}
+  constructor(public path: string) {}
 }
 
 export class TFolder {
-  readonly children: TFile[] = [];
-  constructor(readonly path: string) {}
+  children: (TFile | TFolder)[] = [];
+  constructor(public path: string) {}
+}
+
+export class MarkdownView {
+  mode: "source" | "preview" = "source";
+  constructor(
+    public file: TFile | null,
+    readonly editor: { cm: unknown },
+  ) {}
+
+  getMode(): "source" | "preview" {
+    return this.mode;
+  }
+}
+
+export const editorInfoField = StateField.define<{ file: TFile | null }>({
+  create: () => ({ file: null }),
+  update: (editorInfo) => editorInfo,
+});
+
+export class PluginSettingTab {}
+
+export class Setting {}
+
+export class Plugin {
+  constructor(readonly app: App) {}
+
+  addSettingTab(): void {}
+  addStatusBarItem(): { setText: () => void } {
+    return { setText: () => {} };
+  }
+  registerEditorExtension(): void {}
+  registerEvent(): void {}
 }
 
 export class Notice {
@@ -20,41 +53,94 @@ export function normalizePath(path: string): string {
   return path;
 }
 
-export function requestUrl(): never {
-  throw new Error("These tests sync notes only");
+type FakeRequest = { url: string; method?: string; headers?: Record<string, string>; body?: ArrayBuffer };
+
+/** Lets a test delay or fail a request, or replace the bytes that arrive. */
+export const network: {
+  beforeRequest: (method: string) => Promise<void>;
+  changeResponse: (bytes: ArrayBuffer) => ArrayBuffer;
+} = {
+  beforeRequest: async () => {},
+  changeResponse: (bytes) => bytes,
+};
+
+export async function requestUrl({ url, method = "GET", headers, body }: FakeRequest): Promise<{ arrayBuffer: ArrayBuffer }> {
+  await network.beforeRequest(method);
+  const response = await fetch(url, { method, headers, body });
+  if (response.status >= 400) {
+    throw new Error(`Request failed, status ${response.status}`);
+  }
+  return { arrayBuffer: network.changeResponse(await response.arrayBuffer()) };
 }
 
-type VaultListener = (file: TFile, oldPath: string) => void;
+type FileContent = string | ArrayBuffer;
+type VaultWrite = "create" | "modify" | "rename" | "trash";
+type VaultListener = (file: TFile | TFolder, oldPath: string) => void;
+
+const neverEnds = () => new Promise<never>(() => {});
 
 /** A vault in memory that outlives a FolderSync, as the files on a phone outlive the app. */
 export class FakeVault {
-  readonly texts = new Map<string, string>();
+  readonly contents = new Map<string, FileContent>();
+  readonly trashedContents = new Map<string, FileContent>();
   private readonly files = new Map<string, TFile>();
   private readonly folderPaths = new Set<string>();
   private readonly listeners = new Set<{ eventName: string; listener: VaultListener }>();
-  /** The app is killed when this many notes exist: each later write never finishes. */
-  createLimit = Infinity;
+  /** Counts the starts of the app, because a read of a killed app must never return. */
+  private appRun = 0;
+  isAppKilled = false;
+  readDelayMillis = 0;
+  /** As on Android, whose shared storage refuses these characters in a name. */
+  refusesSpecialCharacters = false;
+  /**
+   * Called before each write. A number kills the app after that many characters or bytes of the write,
+   * and "before" kills it with nothing written.
+   */
+  killDuringWrite: (write: VaultWrite, path: string) => number | "before" | null = () => null;
 
-  constructor(readonly appId: string) {}
+  readonly adapter = {
+    exists: async (path: string) => this.folderPaths.has(path) || this.files.has(path),
+    mkdir: async (path: string) => void this.folderPaths.add(path),
+    list: async (folderPath: string) => ({
+      files: [...this.trashedContents.keys()].map((path) => `${folderPath}/${path}`),
+      folders: [],
+    }),
+    write: async (path: string, text: string) => void this.trashedContents.set(path.replace(".trash/", ""), text),
+  };
+
+  constructor(public appId: string) {}
 
   get app(): App {
     return { appId: this.appId, vault: this } as unknown as App;
   }
 
-  putFile(path: string, text: string): void {
-    this.texts.set(path, text);
-    this.files.set(path, new TFile(path));
+  /** Changes a file without a vault event, as another program does while Obsidian is closed. */
+  putFile(path: string, content: FileContent): void {
+    this.contents.set(path, content);
+    if (!this.files.has(path)) {
+      this.files.set(path, new TFile(path));
+    }
+    const pathParts = path.split("/");
+    pathParts.slice(1).forEach((_part, index) => this.folderPaths.add(pathParts.slice(0, index + 1).join("/")));
   }
 
   removeFile(path: string): void {
-    this.texts.delete(path);
+    this.contents.delete(path);
     this.files.delete(path);
   }
 
-  /** Drops the listeners of the killed app and lets the next one write. */
+  moveFileWhileClosed(fromPath: string, toPath: string): void {
+    const content = this.contents.get(fromPath)!;
+    this.removeFile(fromPath);
+    this.putFile(toPath, content);
+  }
+
+  /** Drops the listeners and the running reads of the killed app, and lets the next one write. */
   restartApp(): void {
+    this.appRun++;
     this.listeners.clear();
-    this.createLimit = Infinity;
+    this.isAppKilled = false;
+    this.killDuringWrite = () => null;
   }
 
   getFiles(): TFile[] {
@@ -65,45 +151,67 @@ export class FakeVault {
     return this.files.get(path) ?? null;
   }
 
-  getFolderByPath(path: string): TFolder | null {
-    return this.folderPaths.has(path) ? new TFolder(path) : null;
-  }
-
   async createFolder(path: string): Promise<void> {
+    if (this.folderPaths.has(path)) {
+      throw new Error("Folder already exists.");
+    }
+    await Bun.sleep(1);
     this.folderPaths.add(path);
   }
 
-  async create(path: string, text: string): Promise<void> {
-    if (this.files.size >= this.createLimit) {
-      return new Promise(() => {});
+  async create(path: string, content: FileContent): Promise<void> {
+    this.refuseSpecialCharacters(path);
+    if (this.files.has(path)) {
+      throw new Error("File already exists.");
     }
-    await Bun.sleep(2);
-    this.putFile(path, text);
-    this.emit("create", path);
+    await this.write("create", path, content);
+    this.emit("create", this.files.get(path)!);
   }
 
-  async modify(file: TFile, text: string): Promise<void> {
-    if (this.createLimit !== Infinity) {
-      return new Promise(() => {});
-    }
-    this.texts.set(file.path, text);
-    this.emit("modify", file.path);
+  async createBinary(path: string, bytes: ArrayBuffer): Promise<void> {
+    await this.create(path, bytes);
+  }
+
+  async modify(file: TFile, content: FileContent): Promise<void> {
+    await this.write("modify", file.path, content);
+    this.emit("modify", file);
+  }
+
+  async modifyBinary(file: TFile, bytes: ArrayBuffer): Promise<void> {
+    await this.modify(file, bytes);
+  }
+
+  async process(file: TFile, changeText: (text: string) => string): Promise<void> {
+    await this.modify(file, changeText(this.contents.get(file.path) as string));
   }
 
   async read(file: TFile): Promise<string> {
-    return this.texts.get(file.path)!;
+    return (await this.readContent(file)) as string;
+  }
+
+  async readBinary(file: TFile): Promise<ArrayBuffer> {
+    return (await this.readContent(file)) as ArrayBuffer;
   }
 
   async trash(file: TFile): Promise<void> {
+    await this.dieIfKilled("trash", file.path);
+    this.trashedContents.set(file.path, this.contents.get(file.path)!);
     this.removeFile(file.path);
-    this.listeners.forEach(({ eventName, listener }) => eventName === "delete" && listener(file, ""));
+    this.emit("delete", file);
   }
 
   async rename(file: TFile, toPath: string): Promise<void> {
-    const text = this.texts.get(file.path)!;
-    this.removeFile(file.path);
-    this.putFile(toPath, text);
-    this.listeners.forEach(({ eventName, listener }) => eventName === "rename" && listener(this.files.get(toPath)!, file.path));
+    this.refuseSpecialCharacters(toPath);
+    if (this.files.has(toPath)) {
+      throw new Error("Destination file already exists!");
+    }
+    await this.dieIfKilled("rename", file.path);
+    const fromPath = file.path;
+    this.contents.set(toPath, this.contents.get(fromPath)!);
+    this.removeFile(fromPath);
+    file.path = toPath;
+    this.files.set(toPath, file);
+    this.emit("rename", file, fromPath);
   }
 
   on(eventName: string, listener: VaultListener): object {
@@ -116,8 +224,43 @@ export class FakeVault {
     this.listeners.delete(eventRef);
   }
 
-  private emit(eventName: string, path: string): void {
-    const file = this.files.get(path)!;
-    this.listeners.forEach((entry) => entry.eventName === eventName && entry.listener(file, ""));
+  private async readContent(file: TFile): Promise<FileContent> {
+    const readAppRun = this.appRun;
+    const content = this.contents.get(file.path);
+    await Bun.sleep(this.readDelayMillis);
+    if (this.isAppKilled || readAppRun !== this.appRun) {
+      return neverEnds();
+    }
+    if (content === undefined) {
+      throw new Error(`ENOENT: no such file, open '${file.path}'`);
+    }
+    return content;
+  }
+
+  private async write(write: VaultWrite, path: string, content: FileContent): Promise<void> {
+    const keptLength = await this.dieIfKilled(write, path);
+    await Bun.sleep(1);
+    if (keptLength !== null) {
+      this.putFile(path, content.slice(0, keptLength));
+      this.isAppKilled = true;
+      return neverEnds();
+    }
+    this.putFile(path, content);
+  }
+
+  private async dieIfKilled(write: VaultWrite, path: string): Promise<number | null> {
+    const kill = this.killDuringWrite(write, path);
+    this.isAppKilled ||= kill === "before";
+    return this.isAppKilled || kill === "before" ? neverEnds() : kill;
+  }
+
+  private refuseSpecialCharacters(path: string): void {
+    if (this.refusesSpecialCharacters && /[?*"<>:|\\]/.test(path)) {
+      throw new Error("File name cannot contain any of the following characters: * \" \\ < > : | ?");
+    }
+  }
+
+  private emit(eventName: string, file: TFile | TFolder, oldPath = ""): void {
+    [...this.listeners].forEach((entry) => entry.eventName === eventName && entry.listener(file, oldPath));
   }
 }

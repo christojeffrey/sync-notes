@@ -1,0 +1,85 @@
+import { expect, test } from "bun:test";
+import {
+  closeApp,
+  editFile,
+  joinDevice,
+  makeNotes,
+  moveFile,
+  readRelay,
+  removeFile,
+  shareFiles,
+  startSync,
+  toFileContent,
+  useTestRelay,
+  waitForAll,
+  waitForDevice,
+} from "./devices";
+
+useTestRelay();
+
+test("a receive-only device gets every change of the other devices", async () => {
+  const laptop = await shareFiles({ "Plan.md": "First", "Old.md": "Old", "Remove.md": "Remove", "Board.canvas": "First" });
+  const phone = await joinDevice({ isReceiveOnly: true });
+
+  await editFile(laptop, "Plan.md", "Second");
+  await editFile(laptop, "Board.canvas", "Second");
+  await moveFile(laptop, "Old.md", "New.md");
+  await removeFile(laptop, "Remove.md");
+
+  await waitForAll([laptop, phone], { "Plan.md": "Second", "Board.canvas": "Second", "New.md": "Old" });
+});
+
+test("a receive-only device sends no change, and leaves its changed files alone, also after a restart", async () => {
+  const sharedFiles = { "Edited.md": "Edited", "Moved.md": "Moved", "Removed.md": "Removed", "Board.canvas": "Board" };
+  const laptop = await shareFiles(sharedFiles);
+  const phone = await joinDevice({ isReceiveOnly: true });
+  await editFile(phone, "Edited.md", "Edited on the phone");
+  await editFile(phone, "Board.canvas", "Board of the phone");
+  await moveFile(phone, "Moved.md", "Moved on the phone.md");
+  await removeFile(phone, "Removed.md");
+  await phone.vault.create("New.md", "New on the phone");
+  await phone.vault.create("New.png", toFileContent("New.png", "Photo of the phone"));
+  const phoneFiles = {
+    "Edited.md": "Edited on the phone",
+    "Board.canvas": "Board of the phone",
+    "Moved on the phone.md": "Moved",
+    "New.md": "New on the phone",
+    "New.png": "Photo of the phone",
+  };
+  await waitForAll([laptop], sharedFiles);
+
+  await closeApp(phone);
+  startSync(phone);
+  await editFile(laptop, "Edited.md", "Edited on the laptop");
+  await laptop.vault.create("New.md", "New on the laptop");
+
+  await waitForDevice(phone, phoneFiles);
+  await waitForAll([laptop], { ...sharedFiles, "Edited.md": "Edited on the laptop", "New.md": "New on the laptop" });
+});
+
+test("a device that becomes receive-only does not send what it changed offline", async () => {
+  const laptop = await shareFiles({ "Plan.md": "First", ...makeNotes(2) });
+  const phone = await joinDevice();
+  await closeApp(phone);
+  const { serverUrls } = phone.settings;
+  phone.settings.serverUrls = ["ws://localhost:1"];
+  startSync(phone);
+  await Bun.sleep(200);
+  await editFile(phone, "Plan.md", "First on the phone");
+  await Bun.sleep(200);
+  await closeApp(phone);
+
+  Object.assign(phone.settings, { serverUrls, isReceiveOnly: true });
+  startSync(phone);
+  await Bun.sleep(500);
+
+  expect(readRelay()["Plan.md"]).toBe("First");
+  await waitForAll([laptop], { "Plan.md": "First", ...makeNotes(2) });
+});
+
+test("a receive-only device does not bind a note to an editor", async () => {
+  await shareFiles({ "Plan.md": "Plan" });
+  const { folderSync } = await joinDevice({ isReceiveOnly: true });
+
+  expect(folderSync!.canOpenInEditor(folderSync!.findFileId("Plan.md")!, "Plan")).toBe(false);
+});

@@ -5,8 +5,9 @@ export type CollabSettings = {
   serverUrls: string[];
   deviceName: string;
   folderPath: string;
-  /** True after this vault's folder first synced with the server; until then the join rule for an empty folder applies. */
+  /** Set by the versions that did not keep file records yet. It lets a device that synced with them go on without a new join. */
   hasJoined: boolean;
+  isReceiveOnly: boolean;
 };
 
 export const DEFAULT_SETTINGS: CollabSettings = {
@@ -14,6 +15,7 @@ export const DEFAULT_SETTINGS: CollabSettings = {
   deviceName: "",
   folderPath: "",
   hasJoined: false,
+  isReceiveOnly: false,
 };
 
 export const SECRET_ID = "collab-secret";
@@ -60,6 +62,13 @@ export class CollabSettingTab extends PluginSettingTab {
       .setName("Shared folder")
       .setDesc("The vault folder to sync. Leave it empty to sync the whole vault. On a second device, this folder or vault must have no notes.")
       .addText((text) => text.setValue(settings.folderPath).onChange((value) => (settings.folderPath = value.trim())));
+
+    new Setting(containerEl)
+      .setName("Receive only")
+      .setDesc(
+        "For a device that you only read on. It gets every change of the other devices and never sends a change, a rename, a delete or a file. A file that you change here stays as it is on this device.",
+      )
+      .addToggle((toggle) => toggle.setValue(settings.isReceiveOnly).onChange((value) => (settings.isReceiveOnly = value)));
 
     new Setting(containerEl)
       .setName("Connect")

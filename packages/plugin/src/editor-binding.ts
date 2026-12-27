@@ -39,7 +39,7 @@ export class EditorBindings {
       const file = leaf.view.file;
       const editorView = leaf.view.editor.cm;
       shownEditorViews.add(editorView);
-      const fileId = this.folderSync?.findFileId(file.path);
+      const fileId = this.findBindableFileId(leaf.view, file);
       const binding = this.bindings.get(editorView);
       if (binding?.fileId === fileId && binding?.file === file) {
         continue;
@@ -47,7 +47,7 @@ export class EditorBindings {
       if (binding !== undefined) {
         this.unbind(editorView, binding);
       }
-      if (fileId !== undefined) {
+      if (fileId !== undefined && this.folderSync?.canOpenInEditor(fileId, editorView.state.doc.toString())) {
         this.bind(editorView, file, fileId);
       }
     }
@@ -58,6 +58,11 @@ export class EditorBindings {
     }
   }
 
+  /** A note in reading view has no owner for its text, so it syncs through the file, and Obsidian shows the new file. */
+  private findBindableFileId(markdownView: MarkdownView, file: TFile): string | undefined {
+    return markdownView.getMode() === "source" ? this.folderSync?.findFileId(file.path) : undefined;
+  }
+
   private bind(editorView: EditorView, file: TFile, fileId: string): void {
     // An editor that was open before the plugin loaded gets the registered extensions only on updateOptions.
     if (this.compartment.get(editorView.state) === undefined) {
@@ -65,11 +70,15 @@ export class EditorBindings {
     }
     const { noteText, awareness } = this.folderSync!.openInEditor(fileId);
     const text = noteText.toString();
+    // By default an editor counts "\r\n" as one character, which would shift every edit in the note doc, where it is two.
+    const lineSeparator = EditorState.lineSeparator.of("\n");
+    editorView.dispatch({ effects: this.compartment.reconfigure(lineSeparator) });
     if (editorView.state.doc.toString() !== text) {
       editorView.dispatch({ changes: { from: 0, to: editorView.state.doc.length, insert: text } });
     }
     editorView.dispatch({
       effects: this.compartment.reconfigure([
+        lineSeparator,
         yCollab(noteText, awareness, { undoManager: new Y.UndoManager(noteText) }),
         Prec.highest(keymap.of(yUndoManagerKeymap)),
         ignoreChangesOfOtherFiles(file),
