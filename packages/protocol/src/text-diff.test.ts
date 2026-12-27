@@ -17,6 +17,29 @@ test("a disk edit and a remote edit in other parts of a note both survive", () =
   expect(getNoteText(phoneDoc).toString()).toBe("hello big there");
 });
 
+test("an emoji that replaces another emoji with the same first half stays intact", () => {
+  const laptopDoc = new Y.Doc();
+  getNoteText(laptopDoc).insert(0, "status 🔴 done");
+  const phoneDoc = new Y.Doc();
+
+  applyTextDiff(laptopDoc, "status 🟢 done", "disk");
+  Y.applyUpdate(phoneDoc, Y.encodeStateAsUpdate(laptopDoc));
+
+  expect(getNoteText(phoneDoc).toString()).toBe("status 🟢 done");
+});
+
+test("an emoji that replaces another emoji with the same second half stays intact", () => {
+  const laptopDoc = new Y.Doc();
+  // U+1F534 and U+1F934 end with the same surrogate.
+  getNoteText(laptopDoc).insert(0, "status \u{1F534} done");
+  const phoneDoc = new Y.Doc();
+
+  applyTextDiff(laptopDoc, "status \u{1F934} done", "disk");
+  Y.applyUpdate(phoneDoc, Y.encodeStateAsUpdate(laptopDoc));
+
+  expect(getNoteText(phoneDoc).toString()).toBe("status \u{1F934} done");
+});
+
 test("a disk text equal to the note text writes no update, so a write echo from disk sends nothing", () => {
   const noteDoc = new Y.Doc();
   getNoteText(noteDoc).insert(0, "same text");

@@ -18,12 +18,19 @@ export function applyTextDiff(noteDoc: Y.Doc, newText: string, origin: unknown):
   while (prefixLength < shorterLength && oldText[prefixLength] === newText[prefixLength]) {
     prefixLength++;
   }
+  // Yjs replaces both halves of a surrogate pair with U+FFFD when an edit cuts between them.
+  if (prefixLength > 0 && isHighSurrogate(newText.charCodeAt(prefixLength - 1))) {
+    prefixLength--;
+  }
   let suffixLength = 0;
   while (
     suffixLength < shorterLength - prefixLength &&
     oldText[oldText.length - 1 - suffixLength] === newText[newText.length - 1 - suffixLength]
   ) {
     suffixLength++;
+  }
+  if (suffixLength > 0 && isLowSurrogate(newText.charCodeAt(newText.length - suffixLength))) {
+    suffixLength--;
   }
   const deletedLength = oldText.length - prefixLength - suffixLength;
   const insertedText = newText.slice(prefixLength, newText.length - suffixLength);
@@ -35,4 +42,12 @@ export function applyTextDiff(noteDoc: Y.Doc, newText: string, origin: unknown):
       noteText.insert(prefixLength, insertedText);
     }
   }, origin);
+}
+
+function isHighSurrogate(charCode: number): boolean {
+  return charCode >= 0xd800 && charCode <= 0xdbff;
+}
+
+function isLowSurrogate(charCode: number): boolean {
+  return charCode >= 0xdc00 && charCode <= 0xdfff;
 }
