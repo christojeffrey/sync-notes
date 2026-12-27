@@ -4,6 +4,7 @@ import type { Server, ServerWebSocket } from "bun";
 import * as awarenessProtocol from "y-protocols/awareness";
 import * as Y from "yjs";
 import {
+  SYNC_SUBPROTOCOL,
   WRONG_SECRET_CLOSE_CODE,
   applySyncFrame,
   decodeFrame,
@@ -171,7 +172,11 @@ export function startSyncServer({ port, secret, database, blobFolderPath }: Sync
       if (pathname.startsWith(BLOB_PATH_PREFIX)) {
         return answerBlobRequest(request, pathname.slice(BLOB_PATH_PREFIX.length));
       }
+      if (request.headers.get("Upgrade") !== null && request.headers.get("Sec-WebSocket-Protocol") !== SYNC_SUBPROTOCOL) {
+        return new Response("This client is outdated. Update it to the version of the relay.", { status: 426 });
+      }
       const upgraded = server.upgrade(request, {
+        headers: { "Sec-WebSocket-Protocol": SYNC_SUBPROTOCOL },
         data: { isAuthenticated: false, docIds: new Set(), awarenessClientIdsByDocId: new Map() },
       });
       return upgraded ? undefined : new Response("This server accepts WebSocket connections only.", { status: 426 });

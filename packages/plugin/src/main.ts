@@ -9,6 +9,10 @@ export default class CollabPlugin extends Plugin {
   private readonly editorBindings = new EditorBindings(this.app);
   private syncedFolderPath = "";
   private statusBarItem: HTMLElement | null = null;
+  private syncRestart: Promise<void> = Promise.resolve();
+  statusText = "";
+  /** Set by the settings tab while it is open, because Obsidian has no status bar on a phone. */
+  onStatusTextChange: () => void = () => {};
 
   async onload(): Promise<void> {
     this.settings = { ...DEFAULT_SETTINGS, ...((await this.loadData()) as Partial<CollabSettings> | null) };
@@ -19,11 +23,11 @@ export default class CollabPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on("file-open", refreshEditorBindings));
     this.registerEvent(this.app.workspace.on("layout-change", refreshEditorBindings));
     this.registerEvent(this.app.workspace.on("active-leaf-change", refreshEditorBindings));
-    this.app.workspace.onLayoutReady(() => void this.startSync());
+    this.app.workspace.onLayoutReady(() => this.startSync());
   }
 
   onunload(): void {
-    this.stopSync();
+    void this.stopSync();
   }
 
   async saveSettingsAndRestartSync(): Promise<void> {
@@ -32,35 +36,50 @@ export default class CollabPlugin extends Plugin {
       this.settings.hasJoined = false;
     }
     await this.saveData(this.settings);
-    this.stopSync();
-    await this.startSync();
+    // A second click waits for the first restart, so two syncs never run on one folder.
+    this.syncRestart = this.syncRestart.then(async () => {
+      await this.stopSync();
+      this.startSync();
+    });
+    await this.syncRestart;
   }
 
-  private async startSync(): Promise<void> {
+  private startSync(): void {
     const secret = this.app.secretStorage.getSecret(SECRET_ID);
     const { serverUrls, deviceName, folderPath } = this.settings;
     if (secret === null || secret === "" || serverUrls.length === 0 || deviceName === "") {
       new Notice("Collab: fill in the server URLs, secret and device name in the settings.");
-      this.statusBarItem?.setText("Collab: fill in the settings");
+      this.showStatus("Collab: fill in the settings");
       return;
     }
     this.syncedFolderPath = folderPath;
-    this.folderSync = new FolderSync({
+    const folderSync = new FolderSync({
       app: this.app,
       settings: this.settings,
       secret,
       onJoined: () => this.saveData(this.settings),
       onFilesChanged: () => this.editorBindings.refresh(),
-      onStatusChange: (status) => this.statusBarItem?.setText(describeSyncStatus(status)),
+      onStatusChange: (status) => this.showStatus(describeSyncStatus(status)),
     });
-    await this.folderSync.start();
-    this.editorBindings.setFolderSync(this.folderSync);
+    this.folderSync = folderSync;
+    void folderSync.start().then(() => {
+      if (this.folderSync === folderSync) {
+        this.editorBindings.setFolderSync(folderSync);
+      }
+    });
   }
 
-  private stopSync(): void {
-    this.editorBindings.setFolderSync(null);
-    this.folderSync?.stop();
+  private async stopSync(): Promise<void> {
+    const folderSync = this.folderSync;
     this.folderSync = null;
+    this.editorBindings.setFolderSync(null);
+    await folderSync?.stop();
+  }
+
+  private showStatus(statusText: string): void {
+    this.statusText = statusText;
+    this.statusBarItem?.setText(statusText);
+    this.onStatusTextChange();
   }
 }
 

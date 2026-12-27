@@ -96,7 +96,7 @@ export function renamePathCollisions(folderDoc: Y.Doc): void {
   });
 }
 
-function findFreeConflictPath(path: string, takenPaths: Set<string>): string {
+export function findFreeConflictPath(path: string, takenPaths: Set<string>): string {
   const extensionStart = path.lastIndexOf(".");
   const pathWithoutExtension = extensionStart > path.lastIndexOf("/") ? path.slice(0, extensionStart) : path;
   const extension = path.slice(pathWithoutExtension.length);

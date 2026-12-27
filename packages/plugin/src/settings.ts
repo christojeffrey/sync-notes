@@ -31,6 +31,9 @@ export class CollabSettingTab extends PluginSettingTab {
     containerEl.empty();
     const settings = this.plugin.settings;
 
+    const statusSetting = new Setting(containerEl).setName("Status").setDesc(this.plugin.statusText);
+    this.plugin.onStatusTextChange = () => statusSetting.setDesc(this.plugin.statusText);
+
     new Setting(containerEl)
       .setName("Server URLs")
       .setDesc("The WebSocket addresses of your sync server, separated by commas. After a lost or failed connection, the plugin tries the next address.")
@@ -62,6 +65,10 @@ export class CollabSettingTab extends PluginSettingTab {
       .setName("Connect")
       .setDesc("Saves these settings and starts the sync again.")
       .addButton((button) => button.setButtonText("Connect").setCta().onClick(() => this.plugin.saveSettingsAndRestartSync()));
+  }
+
+  hide(): void {
+    this.plugin.onStatusTextChange = () => {};
   }
 }
 

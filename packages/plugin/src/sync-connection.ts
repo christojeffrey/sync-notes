@@ -2,6 +2,7 @@ import type { Awareness } from "y-protocols/awareness";
 import { applyAwarenessUpdate } from "y-protocols/awareness";
 import type * as Y from "yjs";
 import {
+  SYNC_SUBPROTOCOL,
   WRONG_SECRET_CLOSE_CODE,
   applySyncFrame,
   decodeFrame,
@@ -52,7 +53,7 @@ export class SyncConnection {
   connect(): void {
     this.isStopped = false;
     const serverUrl = this.serverUrls[this.serverUrlIndex]!;
-    const socket = new WebSocket(serverUrl);
+    const socket = new WebSocket(serverUrl, SYNC_SUBPROTOCOL);
     socket.binaryType = "arraybuffer";
     // The relay answers only after it accepts the secret, so the first frame proves the connection.
     let hasReceivedFrame = false;

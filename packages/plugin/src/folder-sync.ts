@@ -9,6 +9,7 @@ import {
   applyTextDiff,
   changeAttachmentHash,
   deleteFile,
+  findFreeConflictPath,
   getAttachmentHashes,
   getFilePaths,
   getNoteText,
@@ -23,6 +24,10 @@ import { type ConnectionStatus, SyncConnection } from "./sync-connection";
 
 const DISK_ORIGIN = "disk";
 const DISK_WRITE_DELAY_MILLIS = 300;
+/** The key, in a note's local database, of the text that this device's file last had. */
+const SAVED_DISK_TEXT_KEY = "diskText";
+/** More missing notes than this after a start mean that the folder was lost, not that a person deleted them. */
+const MAX_DELETES_WHILE_CLOSED = 20;
 const CURSOR_COLORS = ["#e5484d", "#30a46c", "#0090ff", "#f76b15", "#8e4ec6", "#12a594", "#d6409f", "#ffc53d"];
 
 type NoteDoc = {
@@ -71,6 +76,7 @@ export class FolderSync {
   /** Uploads and downloads of attachments, kept apart from diskWork so a large file does not hold back note edits. */
   private transferWork: Promise<void> = Promise.resolve();
   private isWatchingDisk = false;
+  private isStopped = false;
   /** Null while this device is not connected to the relay. */
   private connectedServerUrl: string | null = null;
   /** The notes whose state the relay has not sent since this device connected. */
@@ -128,15 +134,23 @@ export class FolderSync {
     this.connection.addDoc(FOLDER_DOC_NAME, this.folderDoc);
     if (this.settings.hasJoined) {
       await this.readDiskChangesMadeWhileClosed();
+    }
+    if (this.isStopped) {
+      return;
+    }
+    if (this.settings.hasJoined) {
       this.watchDisk();
     }
     this.connection.connect();
   }
 
-  stop(): void {
+  /** Resolves when the last disk change is finished, so that the next FolderSync does not share the folder with this one. */
+  async stop(): Promise<void> {
+    this.isStopped = true;
     this.connection.disconnect();
     this.vaultEventRefs.forEach((eventRef) => this.app.vault.offref(eventRef));
     this.diskWriteTimers.forEach((timer) => window.clearTimeout(timer));
+    await this.diskWork;
     this.noteDocs.forEach((noteDoc) => {
       noteDoc.awareness?.destroy();
       void noteDoc.persistence.destroy();
@@ -205,28 +219,75 @@ export class FolderSync {
   private async readDiskChangesMadeWhileClosed(): Promise<void> {
     const localFilesByPath = new Map(this.listLocalFiles().map((file) => [this.toRelativePath(file.path)!, file]));
     const attachmentHashes = getAttachmentHashes(this.folderDoc);
-    for (const [fileId, relativePath] of getFilePaths(this.folderDoc)) {
+    const deletedNoteIds: string[] = [];
+    for (const [fileId, relativePath] of [...getFilePaths(this.folderDoc)]) {
+      if (this.isStopped) {
+        return;
+      }
       const file = localFilesByPath.get(relativePath);
-      // A missing attachment may be a download that never finished, so it is downloaded again, not deleted everywhere.
+      // A missing attachment, or a missing note without a saved text, may never have arrived here, so it is written again, not deleted everywhere.
       if (file === undefined) {
-        if (isNotePath(relativePath)) {
-          deleteFile(this.folderDoc, fileId);
+        if (isNotePath(relativePath) && (await this.loadSavedDiskText(fileId)) !== undefined) {
+          deletedNoteIds.push(fileId);
         }
         continue;
       }
       localFilesByPath.delete(relativePath);
-      this.diskPaths.set(fileId, relativePath);
       if (isNotePath(relativePath)) {
-        await this.readNoteFromDisk(fileId, file);
+        await this.readNoteChangedWhileClosed(fileId, relativePath, file);
       } else {
+        this.diskPaths.set(fileId, relativePath);
         // The folder doc in IndexedDB holds the hash this device had when Obsidian closed.
         this.lastDiskHashes.set(fileId, attachmentHashes.get(fileId)!);
         this.unuploadedPaths.add(relativePath);
       }
     }
+    if (deletedNoteIds.length > MAX_DELETES_WHILE_CLOSED) {
+      new Notice(`Collab: ${deletedNoteIds.length} notes were missing from this device, so Collab restores them and deletes nothing.`, 0);
+    } else {
+      deletedNoteIds.forEach((fileId) => deleteFile(this.folderDoc, fileId));
+    }
     for (const file of localFilesByPath.values()) {
+      if (this.isStopped) {
+        return;
+      }
       await this.addLocalFile(file);
     }
+  }
+
+  private async readNoteChangedWhileClosed(fileId: string, relativePath: string, file: TFile): Promise<void> {
+    const diskText = await this.app.vault.read(file);
+    const savedDiskText = await this.loadSavedDiskText(fileId);
+    const noteText = getNoteText(this.noteDocs.get(fileId)!.doc).toString();
+    const isUnfinishedWrite = savedDiskText === undefined && diskText !== noteText;
+    if (isUnfinishedWrite && diskText !== "") {
+      // Nothing shows which text is newer, so the file stays as a separate note, and the synced note is written again.
+      await this.moveToConflictPath(file, relativePath);
+      return;
+    }
+    this.diskPaths.set(fileId, relativePath);
+    if (isUnfinishedWrite || diskText === savedDiskText) {
+      this.lastDiskTexts.set(fileId, diskText);
+      this.queueDiskWork(() => this.writeNoteToDisk(fileId));
+      return;
+    }
+    await this.readNoteFromDisk(fileId, file);
+  }
+
+  private async moveToConflictPath(file: TFile, relativePath: string): Promise<void> {
+    const takenPaths = new Set([...getFilePaths(this.folderDoc).values(), ...this.listLocalFiles().map(({ path }) => this.toRelativePath(path)!)]);
+    const conflictPath = findFreeConflictPath(relativePath, takenPaths);
+    const conflictVaultPath = this.toVaultPath(conflictPath);
+    await this.app.vault.rename(file, conflictVaultPath);
+    await this.addLocalFile(this.app.vault.getFileByPath(conflictVaultPath)!);
+  }
+
+  private async loadSavedDiskText(fileId: string): Promise<string | undefined> {
+    return (await this.noteDocs.get(fileId)!.persistence.get(SAVED_DISK_TEXT_KEY)) as string | undefined;
+  }
+
+  private async saveDiskText(fileId: string, diskText: string): Promise<void> {
+    await this.noteDocs.get(fileId)?.persistence.set(SAVED_DISK_TEXT_KEY, diskText);
   }
 
   private watchDisk(): void {
@@ -264,7 +325,11 @@ export class FolderSync {
       return;
     }
     const fileId = this.findDiskFileId(relativePath);
-    if (fileId === undefined || this.openNotes.has(fileId)) {
+    if (fileId === undefined) {
+      return;
+    }
+    if (this.openNotes.has(fileId)) {
+      this.queueDiskWork(async () => this.saveDiskText(fileId, await this.app.vault.read(file)));
       return;
     }
     void this.readNoteFromDisk(fileId, file);
@@ -334,6 +399,7 @@ export class FolderSync {
     }
     this.lastDiskTexts.set(fileId, diskText);
     applyTextDiff(this.loadNoteDoc(fileId).doc, diskText, DISK_ORIGIN);
+    await this.saveDiskText(fileId, diskText);
   }
 
   private applyFolderDocChange(event: Y.YMapEvent<string>): void {
@@ -479,6 +545,9 @@ export class FolderSync {
     this.reportSyncProgress();
     try {
       const bytes = await downloadBlob(serverUrl, this.options.secret, hash);
+      if (this.isStopped) {
+        return;
+      }
       this.lastDiskHashes.set(fileId, hash);
       const vaultPath = this.toVaultPath(relativePath);
       await this.createParentFolders(vaultPath);
@@ -519,6 +588,7 @@ export class FolderSync {
     }
     this.lastDiskTexts.set(fileId, noteText);
     await this.app.vault.modify(file, noteText);
+    await this.saveDiskText(fileId, noteText);
   }
 
   private syncDiskToFolderDoc(): void {
@@ -528,6 +598,9 @@ export class FolderSync {
       const diskChanges = planDiskChanges(folderPaths, this.diskPaths);
       // Each change updates diskPaths before it touches the vault, so the vault event that follows finds nothing to do.
       for (const diskChange of diskChanges) {
+        if (this.isStopped) {
+          return;
+        }
         if (diskChange.kind === "delete") {
           this.diskPaths.delete(diskChange.fileId);
           await this.trashFile(diskChange.path);
@@ -577,6 +650,8 @@ export class FolderSync {
     } else {
       await this.app.vault.modify(existingFile, noteText);
     }
+    // Saved after the write, so an interrupted write never looks like a file that a person deleted.
+    await this.saveDiskText(fileId, noteText);
   }
 
   /** A failed download leaves the file off the disk paths, so the next disk sync downloads it again. */
@@ -597,11 +672,13 @@ export class FolderSync {
   }
 
   private queueDiskWork(work: () => Promise<void>): void {
-    this.diskWork = this.diskWork.then(work).catch((error: unknown) => console.error("Collab: a disk change failed", error));
+    const workUnlessStopped = async () => (this.isStopped ? undefined : work());
+    this.diskWork = this.diskWork.then(workUnlessStopped).catch((error: unknown) => console.error("Collab: a disk change failed", error));
   }
 
   private queueTransferWork(work: () => Promise<void>): void {
-    this.transferWork = this.transferWork.then(work).catch((error: unknown) => console.error("Collab: an attachment transfer failed", error));
+    const workUnlessStopped = async () => (this.isStopped ? undefined : work());
+    this.transferWork = this.transferWork.then(workUnlessStopped).catch((error: unknown) => console.error("Collab: an attachment transfer failed", error));
   }
 
   private listLocalFiles(): TFile[] {

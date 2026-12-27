@@ -7,6 +7,7 @@ import { Awareness, applyAwarenessUpdate } from "y-protocols/awareness";
 import * as Y from "yjs";
 import {
   FOLDER_DOC_NAME,
+  SYNC_SUBPROTOCOL,
   WRONG_SECRET_CLOSE_CODE,
   applySyncFrame,
   decodeFrame,
@@ -47,7 +48,7 @@ type TestDevice = {
 
 /** Connects like the plugin does: the secret first, then sync step 1 for the note. */
 function connectDevice(port: number, secret: string): TestDevice {
-  const socket = new WebSocket(`ws://localhost:${port}`);
+  const socket = new WebSocket(`ws://localhost:${port}`, SYNC_SUBPROTOCOL);
   socket.binaryType = "arraybuffer";
   openSockets.push(socket);
   const noteDoc = new Y.Doc();
@@ -104,7 +105,7 @@ test("a device with a wrong secret is disconnected and receives no note text", a
 
 test("a device that sends a doc frame before the secret is disconnected", async () => {
   const port = startServer();
-  const socket = new WebSocket(`ws://localhost:${port}`);
+  const socket = new WebSocket(`ws://localhost:${port}`, SYNC_SUBPROTOCOL);
   openSockets.push(socket);
   const whenClosed = new Promise<number>((resolve) => (socket.onclose = (event) => resolve(event.code)));
 
@@ -218,4 +219,17 @@ test("an attachment whose bytes do not match its hash is refused and stores noth
 
   expect(uploadResponse.status).toBe(400);
   expect(downloadResponse.status).toBe(404);
+});
+
+test("an outdated client that asks for no subprotocol is refused", async () => {
+  const port = startServer();
+  const socket = new WebSocket(`ws://localhost:${port}`);
+  openSockets.push(socket);
+
+  const outcome = await new Promise<string>((resolve) => {
+    socket.onopen = () => resolve("opened");
+    socket.onclose = () => resolve("refused");
+  });
+
+  expect(outcome).toBe("refused");
 });
