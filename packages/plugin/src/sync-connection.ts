@@ -30,6 +30,9 @@ export type SyncConnectionEvents = {
   onStatusChange: (status: ConnectionStatus) => void;
 };
 
+/** With "receive" the relay gets no doc update from this device, not even one from an earlier session. */
+export type SyncDirection = "sendAndReceive" | "receive";
+
 /** One WebSocket to the relay server that carries every doc of the shared folder. */
 export class SyncConnection {
   private socket: WebSocket | null = null;
@@ -48,6 +51,7 @@ export class SyncConnection {
     private readonly serverUrls: string[],
     private readonly secret: string,
     private readonly events: SyncConnectionEvents,
+    private readonly direction: SyncDirection = "sendAndReceive",
   ) {}
 
   connect(): void {
@@ -109,7 +113,7 @@ export class SyncConnection {
 
   addDoc(docName: string, doc: Y.Doc): void {
     const sendUpdate = (update: Uint8Array, origin: unknown) => {
-      if (origin !== this) {
+      if (origin !== this && this.direction !== "receive") {
         this.send(encodeDocUpdateFrame(docName, update));
       }
     };
@@ -161,9 +165,14 @@ export class SyncConnection {
     if (doc === undefined) {
       return;
     }
-    const { reply, isSyncStep2 } = applySyncFrame(frame, doc, this);
-    if (reply !== null) {
+    const { reply, isSyncStep2, error } = applySyncFrame(frame, doc, this);
+    // The only reply is the state that the relay misses.
+    if (reply !== null && this.direction !== "receive") {
       this.send(reply);
+    }
+    if (error !== null) {
+      console.error(`Collab: the relay sent a damaged update for ${frame.docName}`, error);
+      return;
     }
     if (isSyncStep2) {
       this.events.onDocSynced(frame.docName);
