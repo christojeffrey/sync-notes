@@ -24,6 +24,8 @@ const context = await esbuild.context({
   ],
   format: "cjs",
   target: "es2020",
+  // Obsidian loads Node modules with require only, and on a phone it has none, so they load when they are used.
+  supported: { "dynamic-import": false },
   logLevel: "info",
   sourcemap: isProduction ? false : "inline",
   treeShaking: true,

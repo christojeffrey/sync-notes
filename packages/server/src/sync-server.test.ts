@@ -43,7 +43,7 @@ function makeBlobFolder(): string {
 }
 
 function startServer(database = new Database(":memory:"), blobFolderPath = makeBlobFolder()): number {
-  const server = startSyncServer({ port: 0, secret: SECRET, database, blobFolderPath });
+  const server = startSyncServer({ port: 0, secret: SECRET, database, blobFolderPath, isTrustedDevice: async () => false });
   runningServers.push(server);
   return server.port!;
 }

@@ -18,12 +18,16 @@ Object.assign(globalThis, { window: globalThis });
 export const { FolderSync } = await import("../src/folder-sync");
 export const { EditorBindings } = await import("../src/editor-binding");
 export const { default: CollabPlugin } = await import("../src/main");
+export const { findRelayUrls } = await import("../src/relay-finder");
 
 export const SECRET = "test-secret";
 /** Longer than the delay of a disk write, so a wrong late write shows up. */
 const QUIET_MILLIS = 400;
 const SETTLE_MILLIS = 80;
 const LONGEST_WAIT_MILLIS = 4000;
+
+/** Stands for the Tailscale account check of the relay. */
+export const relayTrust = { isDeviceTrusted: false };
 
 let database: Database;
 let server: ReturnType<typeof startSyncServer>;
@@ -35,16 +39,18 @@ export function useTestRelay(): void {
   beforeEach(() => {
     database = new Database(":memory:");
     blobFolderPath = mkdtempSync(join(tmpdir(), "collab-plugin-"));
-    server = startSyncServer({ port: 0, secret: SECRET, database, blobFolderPath });
+    server = startSyncServer({ port: 0, secret: SECRET, database, blobFolderPath, isTrustedDevice: async () => relayTrust.isDeviceTrusted });
     runningSyncs = [];
+    relayTrust.isDeviceTrusted = false;
     Notice.messages.length = 0;
     network.beforeRequest = async () => {};
     network.changeResponse = (bytes) => bytes;
   });
 
-  afterEach(async () => {
+  afterEach(() => {
     runningSyncs.forEach((folderSync) => void folderSync.stop());
-    await server.stop(true);
+    // Bun never finishes this stop after the relay refused a device.
+    void server.stop(true);
   });
 }
 
@@ -53,6 +59,7 @@ export type Files = Record<string, string>;
 export type Device = {
   vault: FakeVault;
   settings: CollabSettings;
+  secret: string;
   folderSync: FolderSyncType | null;
   statuses: SyncStatus[];
 };
@@ -62,14 +69,14 @@ export function makeDevice(files: Files = {}, settings: Partial<CollabSettings> 
   const vault = new FakeVault(crypto.randomUUID());
   Object.entries(files).forEach(([path, text]) => vault.putFile(path, toFileContent(path, text)));
   const defaultSettings = { serverUrls: [`ws://localhost:${server.port}`], deviceName: "Test", folderPath: "", hasJoined: false, isReceiveOnly: false };
-  return { vault, settings: { ...defaultSettings, ...settings }, folderSync: null, statuses: [] };
+  return { vault, settings: { ...defaultSettings, ...settings }, secret: SECRET, folderSync: null, statuses: [] };
 }
 
 export function startSync(device: Device): FolderSyncType {
   const folderSync = new FolderSync({
     app: device.vault.app,
     settings: device.settings,
-    secret: SECRET,
+    secret: device.secret,
     onFilesChanged: () => {},
     onStatusChange: (status) => device.statuses.push(status),
   });
@@ -204,7 +211,7 @@ export function clearRelay(): void {
 export async function restartRelay(): Promise<void> {
   const { port } = server;
   await server.stop(true);
-  server = startSyncServer({ port: port!, secret: SECRET, database, blobFolderPath });
+  server = startSyncServer({ port: port!, secret: SECRET, database, blobFolderPath, isTrustedDevice: async () => relayTrust.isDeviceTrusted });
 }
 
 /** Stores an entry in the relay's folder doc that the plugin itself would never send. */

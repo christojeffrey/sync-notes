@@ -5,6 +5,8 @@ import * as awarenessProtocol from "y-protocols/awareness";
 import * as Y from "yjs";
 import {
   MAX_FRAME_BYTES,
+  RELAY_ANSWER,
+  RELAY_CHECK_PATH,
   SYNC_SUBPROTOCOL,
   WRONG_SECRET_CLOSE_CODE,
   applySyncFrame,
@@ -15,6 +17,8 @@ import {
 } from "@obsidian-collab/protocol";
 import { BlobStore, isBlobHash } from "./blob-store";
 import { DocUpdateStore } from "./doc-update-store";
+import { renderSetupPage } from "./setup-page";
+import { isSentByWebsite } from "./trusted-request";
 
 const BLOB_PATH_PREFIX = "/blobs/";
 const MISSING_BLOBS_PATH = "/blobs/missing";
@@ -47,9 +51,11 @@ export type SyncServerOptions = {
   secret: string;
   database: Database;
   blobFolderPath: string;
+  /** Tells which devices may sync without the secret, by the IP address that they connect from. */
+  isTrustedDevice: (ipAddress: string) => Promise<boolean>;
 };
 
-export function startSyncServer({ port, secret, database, blobFolderPath }: SyncServerOptions): Server<SocketState> {
+export function startSyncServer({ port, secret, database, blobFolderPath, isTrustedDevice }: SyncServerOptions): Server<SocketState> {
   const docUpdateStore = new DocUpdateStore(database);
   const blobStore = new BlobStore(blobFolderPath);
   const rooms = new Map<string, Room>();
@@ -211,9 +217,13 @@ export function startSyncServer({ port, secret, database, blobFolderPath }: Sync
     }
   }
 
-  async function answerBlobRequest(request: Request, pathname: string): Promise<Response> {
+  async function isTrustedRequest(request: Request, ipAddress: string): Promise<boolean> {
+    return !isSentByWebsite(request) && (await isTrustedDevice(ipAddress));
+  }
+
+  async function answerBlobRequest(request: Request, pathname: string, ipAddress: string): Promise<Response> {
     const sentSecret = request.headers.get("Authorization")?.replace(/^Bearer /, "") ?? "";
-    if (!secretMatches(sentSecret, secretHash)) {
+    if (!secretMatches(sentSecret, secretHash) && !(await isTrustedRequest(request, ipAddress))) {
       return new Response("Wrong secret.", { status: 401 });
     }
     if (pathname === MISSING_BLOBS_PATH) {
@@ -243,26 +253,46 @@ export function startSyncServer({ port, secret, database, blobFolderPath }: Sync
     return Response.json(await blobStore.findMissingHashes(hashes));
   }
 
+  async function answerPageRequest(request: Request, pathname: string, ipAddress: string): Promise<Response> {
+    if (!(await isTrustedRequest(request, ipAddress))) {
+      return new Response("Open this page through Tailscale, on another device of the account that the relay uses.", { status: 403 });
+    }
+    if (pathname === RELAY_CHECK_PATH) {
+      return new Response(RELAY_ANSWER);
+    }
+    if (pathname === "/") {
+      return new Response(renderSetupPage(new URL(request.url).host), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+    }
+    return new Response("Not found.", { status: 404 });
+  }
+
   return Bun.serve<SocketState>({
     port,
-    fetch(request, server) {
+    async fetch(request, server) {
       const { pathname } = new URL(request.url);
+      const ipAddress = readIpAddress(server, request);
       if (pathname.startsWith(BLOB_PATH_PREFIX)) {
-        return answerBlobRequest(request, pathname);
+        return answerBlobRequest(request, pathname, ipAddress);
       }
-      if (request.headers.get("Upgrade") !== null && request.headers.get("Sec-WebSocket-Protocol") !== SYNC_SUBPROTOCOL) {
+      if (request.headers.get("Upgrade") === null) {
+        return answerPageRequest(request, pathname, ipAddress);
+      }
+      if (request.headers.get("Sec-WebSocket-Protocol") !== SYNC_SUBPROTOCOL) {
         return new Response("This client is outdated. Update it to the version of the relay.", { status: 426 });
       }
+      const isAuthenticated = await isTrustedRequest(request, ipAddress);
       const upgraded = server.upgrade(request, {
         headers: { "Sec-WebSocket-Protocol": SYNC_SUBPROTOCOL },
-        data: { isAuthenticated: false, secretTimer: null, docIds: new Set(), awarenessClientIdsByDocId: new Map() },
+        data: { isAuthenticated, secretTimer: null, docIds: new Set(), awarenessClientIdsByDocId: new Map() },
       });
       return upgraded ? undefined : new Response("This server accepts WebSocket connections only.", { status: 426 });
     },
     websocket: {
       maxPayloadLength: MAX_FRAME_BYTES,
       open: (socket) => {
-        socket.data.secretTimer = setTimeout(() => socket.close(NO_SECRET_CLOSE_CODE, "no secret"), SECRET_TIMEOUT_MILLIS);
+        if (!socket.data.isAuthenticated) {
+          socket.data.secretTimer = setTimeout(() => socket.close(NO_SECRET_CLOSE_CODE, "no secret"), SECRET_TIMEOUT_MILLIS);
+        }
       },
       message: readMessage,
       close: (socket) => {
@@ -279,6 +309,11 @@ function sendFrame(socket: SyncSocket, frame: Uint8Array): void {
   if (isDropped) {
     socket.close(SLOW_DEVICE_CLOSE_CODE, "too slow");
   }
+}
+
+/** A server that listens on IPv6 sees an IPv4 address as "::ffff:100.64.0.1". */
+function readIpAddress(server: Server<SocketState>, request: Request): string {
+  return server.requestIP(request)?.address.replace(/^::ffff:/, "") ?? "";
 }
 
 function clearSecretTimer(socket: SyncSocket): void {
