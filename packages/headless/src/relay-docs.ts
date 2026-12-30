@@ -1,6 +1,6 @@
 import * as Y from "yjs";
 import { FOLDER_DOC_NAME, getAttachmentHashes, getFilePaths, isNotePath } from "@obsidian-collab/protocol";
-import { SyncConnection } from "@obsidian-collab/plugin/src/sync-connection";
+import { SyncConnection, type SyncConnectionEvents } from "@obsidian-collab/plugin/src/sync-connection";
 import { isSyncablePath } from "./local-folder";
 import type { ProblemLog } from "./problem-log";
 import type { SyncedFileStore } from "./synced-file-store";
@@ -10,6 +10,7 @@ const ANSWER_TIMEOUT_MILLIS = 30_000;
 export type RelayDocsOptions = {
   serverUrl: string;
   secret: string;
+  isDownloadOnly: boolean;
   syncedFileStore: SyncedFileStore;
   problemLog: ProblemLog;
   log: (message: string) => void;
@@ -34,7 +35,8 @@ export class RelayDocs {
   onDocChange: () => void = () => {};
 
   constructor(private readonly options: RelayDocsOptions) {
-    this.connection = new SyncConnection([options.serverUrl], options.secret, {
+    const direction = options.isDownloadOnly ? "receive" : "sendAndReceive";
+    const events: SyncConnectionEvents = {
       onDocSynced: (docName) => {
         this.receivedDocNames.add(docName);
         this.onDocChange();
@@ -56,7 +58,8 @@ export class RelayDocs {
           options.log(`Connection: ${status.kind}`);
         }
       },
-    });
+    };
+    this.connection = new SyncConnection([options.serverUrl], options.secret, events, direction);
   }
 
   start(): void {

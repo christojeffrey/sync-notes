@@ -164,3 +164,26 @@ test("a note and an attachment that share a new folder both arrive in the first 
 
   await waitForAll([laptop, phone], files);
 });
+
+test("an attachment whose device loses its connection right after the upload keeps both versions", async () => {
+  const laptop = await shareFiles({ "pic.png": "old" });
+  const phone = await joinDevice();
+  let isRelayRestarted = false;
+  network.changeResponse = (bytes) => {
+    if (!isRelayRestarted) {
+      isRelayRestarted = true;
+      void restartRelay();
+    }
+    return bytes;
+  };
+
+  await editFile(laptop, "pic.png", "from laptop");
+  await waitUntil(() => isRelayRestarted);
+  await editFile(phone, "pic.png", "from phone");
+
+  const haveBoth = () => [laptop, phone].every((device) => Object.keys(readDevice(device)).length === 2);
+  await waitUntil(haveBoth);
+  for (const device of [laptop, phone]) {
+    expect(Object.values(readDevice(device)).sort()).toEqual(["from laptop", "from phone"]);
+  }
+});

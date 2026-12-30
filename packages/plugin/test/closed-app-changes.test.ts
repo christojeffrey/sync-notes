@@ -9,10 +9,12 @@ import {
   readDevice,
   readRelay,
   readTrash,
+  removeFile,
   shareFiles,
   startSync,
   useTestRelay,
   waitForAll,
+  waitForRelay,
   waitUntil,
 } from "./devices";
 import { Notice } from "./fake-obsidian";
@@ -85,16 +87,68 @@ test("a folder of many notes that was renamed while the app was closed is rename
   expect(readTrash(phone)).toEqual({});
 });
 
-test("a folder that lost all of its few notes while the app was closed gets them back", async () => {
-  const files = { ...makeNotes(5), "Keep.md": "Keep" };
-  const laptop = await shareFiles(files);
+test("a folder of many notes that was deleted while the app was closed is deleted on the other devices", async () => {
+  const laptop = await shareFiles({ ...makeNotes(30), "Keep.md": "Keep" });
+  const phone = await joinDevice();
   await closeApp(laptop);
-  Object.keys(makeNotes(5)).forEach((path) => laptop.vault.removeFile(path));
+  Object.keys(makeNotes(30)).forEach((path) => laptop.vault.removeFile(path));
 
   startSync(laptop);
 
-  await waitForAll([laptop], files);
-  expect(Notice.messages).toEqual([expect.stringContaining("5 files were missing")]);
+  await waitForAll([laptop, phone], { "Keep.md": "Keep" });
+  expect(Object.keys(readTrash(phone))).toHaveLength(30);
+});
+
+test("notes that became empty while the app was closed get their text back", async () => {
+  const notes = makeNotes(5);
+  const laptop = await shareFiles(notes);
+  const phone = await joinDevice();
+  await closeApp(laptop);
+  Object.keys(notes).forEach((path) => laptop.vault.putFile(path, ""));
+
+  startSync(laptop);
+
+  await waitForAll([laptop, phone], notes);
+  expect(readTrash(phone)).toEqual({});
+  expect(Notice.messages).toEqual([expect.stringContaining("5 files were empty")]);
+});
+
+test("one note that a person emptied while the app was closed is empty on the other devices", async () => {
+  const laptop = await shareFiles({ "Plan.md": "First", "Keep.md": "Keep" });
+  const phone = await joinDevice();
+  await closeApp(laptop);
+  laptop.vault.putFile("Plan.md", "");
+
+  startSync(laptop);
+
+  await waitForAll([laptop, phone], { "Plan.md": "", "Keep.md": "Keep" });
+  expect(readTrash(phone)).toEqual({ "Plan.md": "First" });
+});
+
+test("a note edited while the app was closed survives a delete on another device", async () => {
+  const laptop = await shareFiles({ "Plan.md": "First", "Keep.md": "Keep" });
+  const phone = await joinDevice();
+  await closeApp(phone);
+  phone.vault.putFile("Plan.md", "First and second");
+  await removeFile(laptop, "Plan.md");
+  await waitForRelay({ "Keep.md": "Keep" });
+
+  startSync(phone);
+
+  await waitForAll([laptop, phone], { "Plan.md": "First and second", "Keep.md": "Keep" });
+});
+
+test("a note that another program already updated on disk does not get its text twice", async () => {
+  const laptop = await shareFiles({ "Plan.md": "First." });
+  const phone = await joinDevice();
+  await closeApp(phone);
+  await editFile(laptop, "Plan.md", "First. Second.");
+  await waitForRelay({ "Plan.md": "First. Second." });
+  phone.vault.putFile("Plan.md", "First. Second.");
+
+  startSync(phone);
+
+  await waitForAll([laptop, phone], { "Plan.md": "First. Second." });
 });
 
 test("a device whose local sync state is gone is refused and duplicates nothing", async () => {

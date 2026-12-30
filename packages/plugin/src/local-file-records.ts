@@ -16,6 +16,10 @@ type FileRecord = {
   file: LocalFile | null;
   /** What the file becomes when the current write is complete. After a crash it marks a file that may be cut off. */
   unfinishedWrite: LocalFile | null;
+  /** True from the moment that this device edits the note until the relay confirms that it has the edit. Until then a delete of another device must not win. */
+  hasUnsentEdit: boolean;
+  /** What the synced file held when the local file was deleted or moved away. It shows an edit of another device that arrived since. Missing for a file that is still there. */
+  contentAtDelete?: string;
 };
 
 /** Remembers in IndexedDB which files this device had, so that after a restart it can tell a local change from a remote one. */
@@ -60,6 +64,10 @@ export class LocalFileRecords {
     return this.records.get(fileId)?.file ?? undefined;
   }
 
+  hasUnsentEdit(fileId: string): boolean {
+    return this.records.get(fileId)?.hasUnsentEdit ?? false;
+  }
+
   findFileId(path: string): string | undefined {
     for (const [fileId, { file }] of this.records) {
       if (file?.path === path) {
@@ -89,8 +97,40 @@ export class LocalFileRecords {
     return unfinishedWrites;
   }
 
+  async markUnsentEdit(fileId: string): Promise<void> {
+    if (!this.hasUnsentEdit(fileId)) {
+      const record = this.records.get(fileId) ?? { file: null, unfinishedWrite: null };
+      await this.saveRecord(fileId, { ...record, hasUnsentEdit: true });
+    }
+  }
+
+  async confirmEdits(fileId: string): Promise<void> {
+    const record = this.records.get(fileId);
+    if (record?.hasUnsentEdit) {
+      await this.saveRecord(fileId, { ...record, hasUnsentEdit: false });
+    }
+  }
+
+  getContentAtDelete(fileId: string): string | undefined {
+    return this.records.get(fileId)?.contentAtDelete;
+  }
+
+  async saveContentAtDelete(fileId: string, contentAtDelete: string | undefined): Promise<void> {
+    const record = this.records.get(fileId);
+    if (record !== undefined && record.contentAtDelete !== contentAtDelete) {
+      await this.saveRecord(fileId, { ...record, contentAtDelete });
+    }
+  }
+
   async startWrite(fileId: string, unfinishedWrite: LocalFile): Promise<void> {
-    await this.saveRecord(fileId, { file: this.getFile(fileId) ?? null, unfinishedWrite });
+    await this.saveRecord(fileId, { file: this.getFile(fileId) ?? null, unfinishedWrite, hasUnsentEdit: this.hasUnsentEdit(fileId) });
+  }
+
+  async finishWrite(fileId: string): Promise<void> {
+    const unfinishedWrite = this.records.get(fileId)?.unfinishedWrite ?? null;
+    if (unfinishedWrite !== null) {
+      await this.saveRecord(fileId, { file: unfinishedWrite, unfinishedWrite: null, hasUnsentEdit: this.hasUnsentEdit(fileId) });
+    }
   }
 
   async cancelWrite(fileId: string): Promise<void> {
@@ -99,20 +139,24 @@ export class LocalFileRecords {
       await this.removeFile(fileId);
       return;
     }
-    await this.saveFile(fileId, file);
+    await this.saveRecord(fileId, { file, unfinishedWrite: null, hasUnsentEdit: this.hasUnsentEdit(fileId) });
   }
 
-  /** Also ends the write that startWrite announced. */
   async saveFile(fileId: string, file: LocalFile): Promise<void> {
-    await this.saveRecord(fileId, { file, unfinishedWrite: null });
+    await this.saveRecord(fileId, { file, unfinishedWrite: null, hasUnsentEdit: this.hasUnsentEdit(fileId) });
   }
 
+  /** Keeps the mark of an unsent edit, because the note doc still holds that edit. */
   async removeFile(fileId: string): Promise<void> {
-    this.records.delete(fileId);
-    await this.change([RECORDS_STORE], (transaction) => transaction.objectStore(RECORDS_STORE).delete(fileId));
+    await this.saveRecord(fileId, { file: null, unfinishedWrite: null, hasUnsentEdit: this.hasUnsentEdit(fileId) });
   }
 
   private async saveRecord(fileId: string, record: FileRecord): Promise<void> {
+    if (record.file === null && record.unfinishedWrite === null && !record.hasUnsentEdit) {
+      this.records.delete(fileId);
+      await this.change([RECORDS_STORE], (transaction) => transaction.objectStore(RECORDS_STORE).delete(fileId));
+      return;
+    }
     this.records.set(fileId, record);
     await this.change([RECORDS_STORE], (transaction) => transaction.objectStore(RECORDS_STORE).put(record, fileId));
   }
@@ -121,7 +165,7 @@ export class LocalFileRecords {
     return new Promise((resolve, reject) => {
       const transaction = this.database!.transaction(storeNames, "readwrite");
       transaction.oncomplete = () => resolve();
-      transaction.onabort = () => reject(transaction.error ?? new Error("Collab: IndexedDB stopped a change"));
+      transaction.onabort = () => reject(transaction.error ?? new Error("Sync Notes: IndexedDB stopped a change"));
       makeRequests(transaction);
     });
   }

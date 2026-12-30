@@ -1,28 +1,27 @@
 import * as Y from "yjs";
 import {
-  MAX_FRAME_BYTES,
   addAttachment,
   applyTextDiff,
+  areEmptyFilesDamaged,
   changeAttachmentHash,
   deleteFile,
   getAttachmentHashes,
   getFilePaths,
   getNoteText,
   isNotePath,
+  isWholeFolderLost,
+  refuseTooLargeNote,
   renameFile,
 } from "@obsidian-collab/protocol";
 import { type BlobClient, hashBytes } from "./blob-client";
-import { DeleteLimit, TooManyDeletesError } from "./delete-limit";
 import { type FileStamp, type LocalFolder, isSameStamp } from "./local-folder";
-import { decodeNoteText, encodeNoteText, loadNoteState } from "./note-text";
+import { EMPTY_HASH, decodeNoteText, encodeNoteText, loadNoteState } from "./note-text";
 import type { ProblemLog } from "./problem-log";
 import type { RelayDocs } from "./relay-docs";
 import type { SyncedFile, SyncedFileStore } from "./synced-file-store";
 
 // A program that is still writing a file changes it again within this time.
 const SETTLE_MILLIS = 1000;
-// The frame holds the name of the doc and the message types beside the note.
-const MAX_NOTE_STATE_BYTES = MAX_FRAME_BYTES - 1024;
 
 export type LocalChangeSenderOptions = {
   relayDocs: RelayDocs;
@@ -30,24 +29,20 @@ export type LocalChangeSenderOptions = {
   syncedFileStore: SyncedFileStore;
   blobClient: BlobClient;
   problemLog: ProblemLog;
-  /** More missing or emptied files than this stop the sync, because the folder is more likely damaged than cleaned up. */
-  maxLocalDeletes: number;
   log: (message: string) => void;
 };
 
 /** Finds what changed on disk since the last sync, and sends it to the relay. */
 export class LocalChangeSender {
-  private readonly deleteLimit: DeleteLimit;
   /** The files that the last pass did not find. An editor can remove a file for a moment while it saves. */
   private missingFileIds = new Set<string>();
   /** The changed notes that wait until the relay sends their doc. */
   private waitingNoteIds = new Set<string>();
   private hasUnsettledFiles = false;
+  private isFirstScan = true;
   private blobsCheckedConnectionId: string | null = null;
 
-  constructor(private readonly options: LocalChangeSenderOptions) {
-    this.deleteLimit = new DeleteLimit(options.maxLocalDeletes);
-  }
+  constructor(private readonly options: LocalChangeSenderOptions) {}
 
   /** True when the next pass must look at the disk again to finish what this pass found. */
   get hasUnconfirmedChanges(): boolean {
@@ -59,6 +54,10 @@ export class LocalChangeSender {
   async sendLocalChanges(): Promise<void> {
     const { localFolder, relayDocs, syncedFileStore, problemLog } = this.options;
     const fileStamps = localFolder.listFiles();
+    if (this.isFirstScan) {
+      this.isFirstScan = false;
+      this.restoreEmptiedFiles(fileStamps);
+    }
     const filePaths = relayDocs.listFilePaths();
     const syncedPaths = new Set(syncedFileStore.listSyncedFiles().map(({ path }) => path));
     const syncedFiles = syncedFileStore.listSyncedFiles().filter(({ fileId }) => filePaths.has(fileId));
@@ -68,9 +67,12 @@ export class LocalChangeSender {
     const missingFiles = syncedFiles.filter(({ path }) => !fileStamps.has(path) && !this.isBlocked(path));
     const movedPaths = findMovedPaths(missingFiles, unknownPaths, fileStamps);
     movedPaths.forEach((movedPath, missingFile) => this.sendRename(missingFile, movedPath));
-    const deletedFiles = missingFiles.filter((missingFile) => !movedPaths.has(missingFile));
-    const emptiedFiles = syncedFiles.filter(({ path, stamp }) => stamp.size > 0 && fileStamps.get(path)?.size === 0);
-    this.refuseTooManyDeletes(deletedFiles.length + emptiedFiles.length);
+    const goneFiles = missingFiles.filter((missingFile) => !movedPaths.has(missingFile));
+    const isFolderLost = isWholeFolderLost(goneFiles.length, syncedFiles.length);
+    if (isFolderLost) {
+      this.restoreLostFiles(goneFiles);
+    }
+    const deletedFiles = isFolderLost ? [] : goneFiles;
 
     const changedFiles = syncedFiles.filter(({ path, stamp }) => {
       const fileStamp = fileStamps.get(path);
@@ -90,6 +92,27 @@ export class LocalChangeSender {
         await problemLog.logFailure(newPath, () => this.sendNewFile(newPath, fileStamp));
       }
     }
+  }
+
+  /** Lets the synced content return to files that lost theirs while the client did not run. */
+  private restoreEmptiedFiles(fileStamps: Map<string, FileStamp>): void {
+    const { relayDocs, syncedFileStore, log } = this.options;
+    const emptiedFiles = syncedFileStore.listSyncedFiles().filter(({ path, stamp }) => stamp.size > 0 && fileStamps.get(path)?.size === 0);
+    if (!areEmptyFilesDamaged(emptiedFiles.length)) {
+      return;
+    }
+    log(`${emptiedFiles.length} files became empty while the sync did not run, so their content is restored`);
+    for (const emptiedFile of emptiedFiles) {
+      syncedFileStore.saveSyncedFile({ ...emptiedFile, hash: EMPTY_HASH, stamp: fileStamps.get(emptiedFile.path)! });
+      relayDocs.markNoteChanged(emptiedFile.fileId);
+    }
+  }
+
+  /** Without its synced state, a file counts as not received yet and comes back. */
+  private restoreLostFiles(lostFiles: SyncedFile[]): void {
+    const { syncedFileStore, log } = this.options;
+    log(`All ${lostFiles.length} synced files are gone from the folder, so they are restored and not deleted on the other devices`);
+    lostFiles.forEach(({ fileId }) => syncedFileStore.removeSyncedFile(fileId));
   }
 
   /** Runs once for each connection, because the relay can lose its blobs while its clients keep the hashes. */
@@ -144,15 +167,6 @@ export class LocalChangeSender {
     syncedFileStore.saveSyncedFile({ ...syncedFile, path: newPath });
   }
 
-  private refuseTooManyDeletes(waitingDeleteCount: number): void {
-    if (this.deleteLimit.isExceededBy(waitingDeleteCount)) {
-      throw new TooManyDeletesError(
-        `${waitingDeleteCount} synced files are gone from the folder or became empty, which is more than MAX_LOCAL_DELETES=${this.options.maxLocalDeletes} allows in 10 minutes. ` +
-          "These changes were not sent to the other devices. Put the files back, or start once with a higher MAX_LOCAL_DELETES if the changes are correct.",
-      );
-    }
-  }
-
   private sendDeletes(deletedFiles: SyncedFile[]): void {
     deletedFiles.filter(({ fileId }) => this.missingFileIds.has(fileId)).forEach((deletedFile) => this.sendDelete(deletedFile));
     this.missingFileIds = new Set(deletedFiles.map(({ fileId }) => fileId));
@@ -168,7 +182,6 @@ export class LocalChangeSender {
     log(`Sent delete: ${syncedFile.path}`);
     deleteFile(relayDocs.folderDoc, syncedFile.fileId);
     relayDocs.saveFolderState();
-    this.deleteLimit.countDelete();
   }
 
   private isChangedRemotely({ fileId, hash, noteState }: SyncedFile): boolean {
@@ -206,9 +219,6 @@ export class LocalChangeSender {
       changeAttachmentHash(relayDocs.folderDoc, fileId, hash);
       relayDocs.saveFolderState();
       syncedFileStore.saveSyncedFile({ ...syncedFile, hash, stamp });
-    }
-    if (bytes.length === 0) {
-      this.deleteLimit.countDelete();
     }
   }
 
@@ -267,12 +277,6 @@ function mergeNoteText(noteDoc: Y.Doc, lastSyncedNoteState: Uint8Array, bytes: U
   const lastSyncedDoc = loadNoteState(lastSyncedNoteState);
   applyTextDiff(lastSyncedDoc, diskText, null);
   return Y.encodeStateAsUpdate(lastSyncedDoc);
-}
-
-function refuseTooLargeNote(noteState: Uint8Array): void {
-  if (noteState.length > MAX_NOTE_STATE_BYTES) {
-    throw new Error("this note is larger than the 16 MB that the relay accepts, so it does not sync");
-  }
 }
 
 function isSettled({ modifiedMillis }: FileStamp): boolean {

@@ -223,10 +223,41 @@ test("a path of a faulty client that leads out of the shared folder is not writt
   const laptop = await shareFiles({ "Plan.md": "Plan" });
   const phone = makeDevice();
   addRelayPath("../Outside.md");
-  addRelayPath(".obsidian/plugins/collab/main.js");
+  addRelayPath(".obsidian/plugins/sync-notes/main.js");
 
   startSync(phone);
 
   await waitForDevice(phone, { "Plan.md": "Plan" });
   expect(readDevice(laptop)).toEqual({ "Plan.md": "Plan" });
+});
+
+test("a file that a person creates while a note of another device is written at its path is kept", async () => {
+  const laptop = await shareFiles({ "Keep.md": "Keep" });
+  const phone = await joinDevice();
+  const { createFolder } = phone.vault;
+  phone.vault.createFolder = async (path) => {
+    await createFolder.call(phone.vault, path);
+    if (phone.vault.getFileByPath("New/Plan.md") === null) {
+      await phone.vault.create("New/Plan.md", "mine");
+    }
+  };
+
+  await laptop.vault.create("New/Plan.md", "theirs");
+
+  await waitForAll([laptop, phone], { "Keep.md": "Keep", "New/Plan.md": "theirs", "New/Plan (conflict).md": "mine" });
+});
+
+test("an open note that a program deletes and creates again keeps its new text", async () => {
+  const laptop = await shareFiles({ "Plan.md": "First", "Keep.md": "Keep" });
+  const phone = await joinDevice();
+  const planId = phone.folderSync!.findFileId("Plan.md")!;
+  phone.folderSync!.openInEditor(planId);
+  await removeFile(phone, "Plan.md");
+  await phone.vault.create("Plan.md", "Rewritten");
+  await Bun.sleep(100);
+
+  phone.folderSync!.closeInEditor(planId);
+
+  await Bun.sleep(1200);
+  await waitForAll([laptop, phone], { "Plan.md": "Rewritten", "Keep.md": "Keep" });
 });

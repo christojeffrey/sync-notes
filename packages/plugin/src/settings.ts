@@ -1,8 +1,8 @@
 import { type App, Platform, PluginSettingTab, Setting, type TextComponent } from "obsidian";
-import type CollabPlugin from "./main";
+import type SyncNotesPlugin from "./main";
 import { findRelayUrls } from "./relay-finder";
 
-export type CollabSettings = {
+export type SyncNotesSettings = {
   serverUrls: string[];
   deviceName: string;
   folderPath: string;
@@ -11,7 +11,7 @@ export type CollabSettings = {
   isReceiveOnly: boolean;
 };
 
-export const DEFAULT_SETTINGS: CollabSettings = {
+export const DEFAULT_SETTINGS: SyncNotesSettings = {
   serverUrls: [],
   deviceName: "",
   folderPath: "",
@@ -19,12 +19,12 @@ export const DEFAULT_SETTINGS: CollabSettings = {
   isReceiveOnly: false,
 };
 
-export const SECRET_ID = "collab-secret";
+export const SECRET_ID = "sync-notes-secret";
 
-export class CollabSettingTab extends PluginSettingTab {
+export class SyncNotesSettingTab extends PluginSettingTab {
   constructor(
     app: App,
-    private readonly plugin: CollabPlugin,
+    private readonly plugin: SyncNotesPlugin,
   ) {
     super(app, plugin);
   }

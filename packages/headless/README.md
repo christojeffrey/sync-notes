@@ -1,4 +1,4 @@
-# Collab headless
+# Headless client
 
 Keeps a folder on a computer without Obsidian in sync with the relay, as the plugin does inside Obsidian. It syncs when a file or a note changes, and scans the whole folder every 5 minutes.
 
@@ -39,10 +39,8 @@ journalctl --user -u collab-headless -f
 | Variable | Use |
 |---|---|
 | `DOWNLOAD_ONLY=1` | Files follow the relay, and no local change is sent. |
-| `MAX_LOCAL_DELETES` | The sync stops when more synced files than this disappear from the folder or become empty in 10 minutes, and sends the rest of these changes to no device. The default is 20. |
-| `MAX_REMOTE_DELETES` | The sync stops when other devices delete or empty more files than this in 10 minutes, and leaves the rest of these files as they are. The default is 20. |
 
-After such a stop the service exits with code 2 and does not start again by itself. The journal shows the reason. If the changes are correct, start the service once with a higher limit, then set the limit back.
+The service exits with code 2 and does not start again by itself when the relay refuses the secret, a setting is missing, or the shared folder does not exist. The journal shows the reason.
 
 ## What happens in a conflict
 
@@ -52,6 +50,8 @@ After such a stop the service exits with code 2 and does not start again by itse
 - An edit wins over a delete of the same file.
 - A file that another device deleted goes to `.trash` in the folder, with the last text that the relay has.
 - A file that another device emptied keeps a copy of its old content in `.trash`.
+- When all files of the folder are gone (3 or more), they are restored, and nothing is deleted on the other devices.
+- When 2 or more files became empty while the client was stopped, their content is restored.
 - A file from another device whose path is a folder here becomes `name (conflict)` on every device.
 
 ## What does not sync
@@ -64,7 +64,6 @@ After such a stop the service exits with code 2 and does not start again by itse
 
 Stop the service first: `systemctl --user stop collab-headless`. Also stop the device that sent the deletes, or it can send them again.
 
-- **The files are in `.trash`:** move them back to their old places and start the service. It sends them as new files to every device.
-- **The service stopped because of `MAX_REMOTE_DELETES`:** the files are still in the folder. Move the state file (`STATE_PATH`, with its `-wal` and `-shm` files) away and start the service. It sends each file that the relay does not have. A note that another device emptied stays empty, and its text comes back as `name (conflict).md`.
+Then move the files from `.trash` back to their old places and start the service. It sends them as new files to every device.
 
 Do not restore an older copy of the state file. A note that changed since then can get the same text twice. Move the state file away instead.

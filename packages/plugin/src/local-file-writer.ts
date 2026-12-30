@@ -79,12 +79,16 @@ export class LocalFileWriter {
     const file = this.localFileRecords.getFile(fileId);
     if (file !== undefined && file.path !== unfinishedWrite.path) {
       const isMoved = this.localFolder.hasFile(unfinishedWrite.path) && !this.localFolder.hasFile(file.path);
-      await this.localFileRecords.saveFile(fileId, isMoved ? unfinishedWrite : file);
+      if (isMoved) {
+        await this.localFileRecords.finishWrite(fileId);
+      } else {
+        await this.localFileRecords.cancelWrite(fileId);
+      }
       return;
     }
     const localContent = await this.localFolder.readContent(unfinishedWrite.path);
     if (localContent === unfinishedWrite.content) {
-      await this.localFileRecords.saveFile(fileId, unfinishedWrite);
+      await this.localFileRecords.finishWrite(fileId);
       return;
     }
     if (localContent === null || localContent === file?.content) {
@@ -98,7 +102,7 @@ export class LocalFileWriter {
 
   private async createFile(fileId: string, path: string): Promise<void> {
     const content = this.syncedDocs.getContent(fileId);
-    if (!this.isStillMissing(fileId, path) || content === undefined) {
+    if (!this.isStillMissing(fileId, path) || content === undefined || (await this.localChangeSender?.areFilesGone())) {
       return;
     }
     const localContent = await this.localFolder.readContent(path);
@@ -144,11 +148,12 @@ export class LocalFileWriter {
       return;
     }
     const localContent = await this.localFolder.readContent(file.path);
-    if (localContent === file.content) {
+    const isLocalEditUnsent = localContent !== file.content || this.localFileRecords.hasUnsentEdit(fileId);
+    if (localContent !== null && !isLocalEditUnsent) {
       await this.localFolder.trashFile(file.path);
     }
     await this.localFileRecords.removeFile(fileId);
-    if (localContent !== null && localContent !== file.content) {
+    if (localContent !== null && isLocalEditUnsent) {
       await this.localChangeSender?.sendFile(file.path);
     }
   }
@@ -162,20 +167,14 @@ export class LocalFileWriter {
       await this.createAttachment(fileId, hash, bytes);
       return;
     }
-    const localHash = await this.localFolder.readContent(file.path);
-    if (localHash === null) {
-      return;
-    }
-    if (localHash !== file.content) {
-      await this.localChangeSender?.sendFile(file.path);
-      return;
-    }
-    await this.write(fileId, { path: file.path, content: hash }, () => this.localFolder.replaceAttachment(file.path, bytes));
+    await this.write(fileId, { path: file.path, content: hash }, () =>
+      this.localFolder.replaceAttachment(file.path, file.content, bytes),
+    );
   }
 
   private async createAttachment(fileId: string, hash: string, bytes: ArrayBuffer): Promise<void> {
     const path = this.syncedDocs.findPath(fileId);
-    if (path === undefined || !this.isStillMissing(fileId, path)) {
+    if (path === undefined || !this.isStillMissing(fileId, path) || (await this.localChangeSender?.areFilesGone())) {
       return;
     }
     if (this.localFolder.hasFile(path)) {
@@ -191,13 +190,13 @@ export class LocalFileWriter {
       await changeVault();
     } catch (error) {
       if (error instanceof LocalFileChangedError) {
-        // The vault event of that change sends it.
+        // The vault event of that change, or the start of the sync, sends it.
         await this.localFileRecords.cancelWrite(fileId);
         return;
       }
       await this.recoverUnfinishedWrite(fileId, newFile);
       throw error;
     }
-    await this.localFileRecords.saveFile(fileId, newFile);
+    await this.localFileRecords.finishWrite(fileId);
   }
 }

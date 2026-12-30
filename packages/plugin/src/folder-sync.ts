@@ -13,17 +13,19 @@ import { LocalChangeSender } from "./local-change-sender";
 import { LocalFileRecords } from "./local-file-records";
 import { LocalFileWriter } from "./local-file-writer";
 import { LocalFolder, listFilesIn } from "./local-folder";
-import type { CollabSettings } from "./settings";
+import type { SyncNotesSettings } from "./settings";
 import { type ConnectionStatus, SyncConnection } from "./sync-connection";
 import { SyncedDocs } from "./synced-docs";
 import { QueueStoppedError, WorkQueue } from "./work-queue";
 
 const DISK_WRITE_DELAY_MILLIS = 300;
+/** When a folder disappears, its files go one by one, and the plugin must see all of them gone before it judges the deletes. */
+const DELETE_DELAY_MILLIS = 1000;
 const CURSOR_COLORS = ["#e5484d", "#30a46c", "#0090ff", "#f76b15", "#8e4ec6", "#12a594", "#d6409f", "#ffc53d"];
 
 export type FolderSyncOptions = {
   app: App;
-  settings: CollabSettings;
+  settings: SyncNotesSettings;
   secret: string;
   onFilesChanged: () => void;
   onStatusChange: (status: SyncStatus) => void;
@@ -43,7 +45,7 @@ export type SyncStatus =
  */
 export class FolderSync {
   private readonly app: App;
-  private readonly settings: CollabSettings;
+  private readonly settings: SyncNotesSettings;
   private readonly connection: SyncConnection;
   private readonly syncedDocs: SyncedDocs;
   private readonly localFolder: LocalFolder;
@@ -56,6 +58,7 @@ export class FolderSync {
   /** Uploads and downloads of attachments, kept apart from diskQueue so a slow transfer does not hold back note edits. */
   private readonly transferQueue = new WorkQueue();
   private readonly noteWriteTimers = new Map<string, number>();
+  private deleteTimer: number | undefined;
   private readonly vaultEventRefs: EventRef[] = [];
   private isSyncingFiles = false;
   private isDiskPlanWaiting = false;
@@ -78,7 +81,7 @@ export class FolderSync {
       serverUrls,
       options.secret,
       {
-        onDocSynced: (docName) => this.applyRelayState(docName),
+        onDocSynced: (docName, hasRelayEveryEdit) => this.applyRelayState(docName, hasRelayEveryEdit),
         onStatusChange: (status) => this.applyConnectionStatus(status),
       },
       isReceiveOnly ? "receive" : "sendAndReceive",
@@ -87,6 +90,7 @@ export class FolderSync {
       connection: this.connection,
       toLocalDatabaseName: (docName) => this.toLocalDatabaseName(docName),
       onNoteTextChange: (fileId) => this.scheduleNoteWrite(fileId),
+      onLocalNoteEdit: (fileId) => this.saveRecordChange(fileId, this.localFileRecords.markUnsentEdit(fileId)),
     });
     this.localFolder = new LocalFolder(this.app, folderPath);
     this.localFileRecords = new LocalFileRecords(this.toLocalDatabaseName("file-records"));
@@ -99,7 +103,11 @@ export class FolderSync {
     };
     this.localChangeSender = isReceiveOnly
       ? null
-      : new LocalChangeSender({ ...sharedOptions, onUploadWaiting: () => this.startUploads() });
+      : new LocalChangeSender({
+          ...sharedOptions,
+          onUploadWaiting: () => this.startUploads(),
+          onFilesGone: () => this.scheduleDeletes(),
+        });
     this.localFileWriter = new LocalFileWriter({
       ...sharedOptions,
       localChangeSender: this.localChangeSender,
@@ -134,6 +142,7 @@ export class FolderSync {
     this.connection.disconnect();
     this.vaultEventRefs.forEach((eventRef) => this.app.vault.offref(eventRef));
     this.noteWriteTimers.forEach((timer) => window.clearTimeout(timer));
+    window.clearTimeout(this.deleteTimer);
     // A transfer touches the vault and the docs only through diskQueue, so stop does not wait for the network.
     void this.transferQueue.stop();
     await this.diskQueue.stop();
@@ -180,7 +189,7 @@ export class FolderSync {
     if (serverHasFiles && this.localFolder.listPaths().length > 0) {
       const sharedPlace = this.settings.folderPath === "" ? "this vault" : `"${this.settings.folderPath}"`;
       new Notice(
-        `Collab: the server already has files, so ${sharedPlace} must have no files on this device. Move its files to another place first: the server may not have all of them.`,
+        `Sync Notes: the server already has files, so ${sharedPlace} must have no files on this device. Move its files to another place first: the server may not have all of them.`,
         0,
       );
       this.connection.disconnect();
@@ -194,7 +203,7 @@ export class FolderSync {
     }
   }
 
-  /** Resolves when every change that was made while the plugin did not run is in the docs. */
+  /** Resolves when every file that changed while the plugin did not run is sent, or waits for the relay's version. */
   private async startFileSync(): Promise<void> {
     this.isSyncingFiles = true;
     this.watchVault();
@@ -211,7 +220,7 @@ export class FolderSync {
     if (localChangeSender === null) {
       return;
     }
-    await this.runDiskWork("", () => localChangeSender.findMissingFiles());
+    await this.runDiskWork("", () => localChangeSender.restoreEmptiedFiles());
     const paths = this.localFolder.listPaths();
     await Promise.all(paths.map((path) => this.runDiskWork(path, () => localChangeSender.sendFile(path))));
   }
@@ -237,29 +246,30 @@ export class FolderSync {
           const oldFileVaultPath = oldVaultPath + renamedFile.path.slice(file.path.length);
           const oldPath = this.localFolder.toRelativePath(oldFileVaultPath);
           const newPath = this.localFolder.toRelativePath(renamedFile.path);
-          if (oldPath !== null) {
+          if (oldPath !== null && newPath !== null) {
             this.sendLocalChange(oldPath, () => localChangeSender.sendRename(oldPath, newPath));
           } else if (newPath !== null) {
             this.sendLocalChange(newPath, () => localChangeSender.sendFile(newPath));
+          } else if (oldPath !== null) {
+            this.saveRecordChange(oldPath, localChangeSender.rememberDelete(oldPath));
           }
         }
+        this.scheduleDeletes();
       }),
       vault.on("delete", (file) => {
-        for (const path of this.listDeletedPaths(file)) {
-          this.sendLocalChange(path, () => localChangeSender.sendDelete(path));
+        const path = this.localFolder.toRelativePath(file.path);
+        if (path !== null) {
+          this.saveRecordChange(path, localChangeSender.rememberDelete(path));
         }
+        this.scheduleDeletes();
       }),
     );
   }
 
-  private listDeletedPaths(file: TAbstractFile): string[] {
-    if (!(file instanceof TFolder)) {
-      const path = this.localFolder.toRelativePath(file.path);
-      return path === null ? [] : [path];
-    }
-    const recordedPaths = [...this.localFileRecords.listFiles().values()].map(({ path }) => path);
-    const folderPrefix = this.localFolder.toRelativePath(`${file.path}/`);
-    return folderPrefix === null ? [] : recordedPaths.filter((path) => path.startsWith(folderPrefix));
+  /** The answer of the relay sends the deletes, because it also brings the edits that a dead connection held back. Without a connection the next one does it. */
+  private scheduleDeletes(): void {
+    window.clearTimeout(this.deleteTimer);
+    this.deleteTimer = window.setTimeout(() => this.connection.requestDoc(FOLDER_DOC_NAME), DELETE_DELAY_MILLIS);
   }
 
   private sendLocalChange(path: string, work: () => Promise<void>): void {
@@ -270,8 +280,20 @@ export class FolderSync {
     });
   }
 
-  private applyRelayState(docName: string): void {
+  /** Does not wait for diskQueue, because the record must show the state of this moment. */
+  private saveRecordChange(failedFile: string, savedChange: Promise<void>): void {
+    savedChange.catch((error: unknown) => this.markFileFailed(failedFile, error));
+  }
+
+  private applyRelayState(docName: string, hasRelayEveryEdit: boolean): void {
+    const isFirstAnswer = docName !== FOLDER_DOC_NAME && !this.syncedDocs.isNoteReceived(docName);
     this.syncedDocs.markRelayStateReceived(docName);
+    // A note that another device deleted keeps the mark, so that the edit survives the delete.
+    if (hasRelayEveryEdit && this.syncedDocs.hasFile(docName)) {
+      this.saveRecordChange(docName, this.localFileRecords.confirmEdits(docName));
+    } else if (isFirstAnswer && this.localFileRecords.hasUnsentEdit(docName)) {
+      this.connection.requestDoc(docName);
+    }
     if (docName === FOLDER_DOC_NAME && !this.hasJoined) {
       this.join().catch((error: unknown) => this.markFileFailed("", error));
     }
@@ -279,29 +301,42 @@ export class FolderSync {
     if (!this.isSyncingFiles) {
       return;
     }
-    const syncedFileIds = docName === FOLDER_DOC_NAME ? this.localChangeSender?.listAttachmentIdsDeletedWhileClosed() ?? [] : [docName];
-    for (const fileId of syncedFileIds) {
-      void this.runDiskWork(fileId, async () => this.localChangeSender?.sendDeleteMadeWhileClosed(fileId)).then(() => {
-        // The file waited for its text from the relay, or comes back because another device changed it.
-        if (this.localFileRecords.getFile(fileId) === undefined) {
-          this.syncDiskToFolderDoc();
-        }
-      });
+    if (docName === FOLDER_DOC_NAME) {
+      this.sendWaitingChanges();
+      return;
     }
+    void this.runDiskWork(docName, async () => this.localChangeSender?.sendWaitingNote(docName)).then(() => {
+      // The file waited for its text from the relay, or comes back because another device changed it.
+      if (this.localFileRecords.getFile(docName) === undefined) {
+        this.syncDiskToFolderDoc();
+      }
+    });
+  }
+
+  private sendWaitingChanges(): void {
+    const { localChangeSender } = this;
+    if (localChangeSender === null) {
+      return;
+    }
+    // The deletes come first, because they also find the renames, and a renamed file is not a new one.
+    this.sendLocalChange("", () => localChangeSender.sendDeletes());
+    localChangeSender.takeWaitingNotePaths().forEach((path) => this.sendLocalChange(path, () => localChangeSender.sendFile(path)));
+    void this.runDiskWork("", async () => this.startUploads());
   }
 
   private applyConnectionStatus(status: ConnectionStatus): void {
     if (status.kind === "connected") {
       this.connectedServerUrl = status.serverUrl;
-      this.syncedDocs.expectRelayStates();
       this.retryFailedFiles();
       this.reportSyncProgress();
       return;
     }
     this.connectedServerUrl = null;
+    this.syncedDocs.forgetRelayStates();
+    window.clearTimeout(this.deleteTimer);
     this.undownloadedFileIds.clear();
     if (status.kind === "wrongSecret") {
-      new Notice("Collab: the server refused the secret. Check the secret in the settings.");
+      new Notice("Sync Notes: the server refused the secret. Check the secret in the settings.");
     }
     this.options.onStatusChange(status);
   }
@@ -329,6 +364,10 @@ export class FolderSync {
         void this.runDiskWork(fileId, async () => this.unloadDeletedNote(fileId));
       } else if (path !== undefined && isNotePath(path)) {
         this.syncedDocs.loadNoteDoc(fileId);
+        if (this.localFileRecords.hasUnsentEdit(fileId)) {
+          // The relay can confirm the text of a new note before the note has a path, and that answer does not count.
+          this.scheduleNoteWrite(fileId);
+        }
       }
     });
     this.reportSyncProgress();
@@ -401,6 +440,9 @@ export class FolderSync {
     window.clearTimeout(this.noteWriteTimers.get(fileId));
     const timer = window.setTimeout(() => {
       this.noteWriteTimers.delete(fileId);
+      if (this.localFileRecords.hasUnsentEdit(fileId)) {
+        this.connection.requestDoc(fileId);
+      }
       void this.runDiskWork(fileId, () => this.localFileWriter.writeNoteText(fileId));
     }, DISK_WRITE_DELAY_MILLIS);
     this.noteWriteTimers.set(fileId, timer);
@@ -409,7 +451,7 @@ export class FolderSync {
   private startUploads(): void {
     const serverUrl = this.connectedServerUrl;
     const { localChangeSender } = this;
-    if (serverUrl === null || localChangeSender === null) {
+    if (serverUrl === null || localChangeSender === null || !this.syncedDocs.isFolderReceived) {
       return;
     }
     for (const path of localChangeSender.takeWaitingUploadPaths()) {
@@ -459,7 +501,7 @@ export class FolderSync {
 
   private markFileFailed(failedFile: string, error: unknown): void {
     const path = this.syncedDocs.findPath(failedFile) ?? failedFile;
-    console.error(`Collab: ${path === "" ? "a sync step" : path} failed`, error);
+    console.error(`Sync Notes: ${path === "" ? "a sync step" : path} failed`, error);
     this.failedFiles.add(failedFile);
     this.reportSyncProgress();
   }
@@ -490,6 +532,7 @@ export class FolderSync {
   }
 
   // IndexedDB is shared by all vaults of this Obsidian install, so the name holds the vault id.
+  // The prefix is the old name of the plugin. A new prefix would make every device lose its sync state.
   private toLocalDatabaseName(name: string): string {
     return `collab/${this.app.appId}/${name}`;
   }

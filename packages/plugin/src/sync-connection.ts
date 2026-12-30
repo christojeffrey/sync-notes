@@ -2,6 +2,7 @@ import type { Awareness } from "y-protocols/awareness";
 import { applyAwarenessUpdate } from "y-protocols/awareness";
 import type * as Y from "yjs";
 import {
+  MAX_FRAME_BYTES,
   SYNC_SUBPROTOCOL,
   WRONG_SECRET_CLOSE_CODE,
   applySyncFrame,
@@ -28,8 +29,19 @@ export type ConnectionStatus =
   | { kind: "stopped" };
 
 export type SyncConnectionEvents = {
-  onDocSynced: (docName: string) => void;
+  /** `hasRelayEveryEdit` is true when the answer proves that the relay has every update that this device made. */
+  onDocSynced: (docName: string, hasRelayEveryEdit: boolean) => void;
   onStatusChange: (status: ConnectionStatus) => void;
+};
+
+/** What this connection knows about one doc. Every new connection starts without knowledge. */
+type DocProgress = {
+  /** One entry for each request that the relay has not answered yet, oldest first. */
+  unansweredRequests: { canProveEdits: boolean }[];
+  /** The updates from before this connection reach the relay just before its first answer arrives here. */
+  hasFirstAnswer: boolean;
+  /** True after an update that was too large to send. */
+  hasUnsentUpdate: boolean;
 };
 
 /** With "receive" the relay gets no doc update from this device, not even one from an earlier session. */
@@ -45,6 +57,7 @@ export class SyncConnection {
   private isStopped = false;
   private readonly docs = new Map<string, Y.Doc>();
   private readonly awarenessByDocName = new Map<string, Awareness>();
+  private readonly progressByDocName = new Map<string, DocProgress>();
   private readonly docListeners = new Map<string, (update: Uint8Array, origin: unknown) => void>();
   private readonly awarenessListeners = new Map<string, (change: AwarenessChange, origin: unknown) => void>();
 
@@ -69,7 +82,7 @@ export class SyncConnection {
       this.clearConnectTimer();
       socket.send(this.secret);
       for (const [docName, doc] of this.docs) {
-        socket.send(encodeSyncStep1Frame(docName, doc));
+        this.sendRequest(docName, doc);
       }
       for (const [docName, awareness] of this.awarenessByDocName) {
         socket.send(encodeAwarenessFrame(docName, awareness, [awareness.clientID]));
@@ -85,6 +98,7 @@ export class SyncConnection {
     };
     socket.onclose = (event) => {
       this.clearConnectTimer();
+      this.progressByDocName.clear();
       this.socket = null;
       if (this.isStopped) {
         return;
@@ -118,13 +132,14 @@ export class SyncConnection {
   addDoc(docName: string, doc: Y.Doc): void {
     const sendUpdate = (update: Uint8Array, origin: unknown) => {
       if (origin !== this && this.direction !== "receive") {
-        this.send(encodeDocUpdateFrame(docName, update));
+        this.progressByDocName.get(docName)?.unansweredRequests.forEach((request) => (request.canProveEdits = false));
+        this.sendUpdate(docName, encodeDocUpdateFrame(docName, update));
       }
     };
     doc.on("update", sendUpdate);
     this.docs.set(docName, doc);
     this.docListeners.set(docName, sendUpdate);
-    this.send(encodeSyncStep1Frame(docName, doc));
+    this.sendRequest(docName, doc);
   }
 
   removeDoc(docName: string): void {
@@ -132,6 +147,18 @@ export class SyncConnection {
     this.docs.get(docName)?.off("update", this.docListeners.get(docName)!);
     this.docs.delete(docName);
     this.docListeners.delete(docName);
+    this.progressByDocName.delete(docName);
+  }
+
+  /**
+   * Asks the relay for the doc again, and onDocSynced follows. The relay reads frames in order, so the answer proves
+   * that it has every update that this device sent before, and that this device has every earlier update of the relay.
+   */
+  requestDoc(docName: string): void {
+    const doc = this.docs.get(docName);
+    if (doc !== undefined) {
+      this.sendRequest(docName, doc);
+    }
   }
 
   addAwareness(docName: string, awareness: Awareness): void {
@@ -170,23 +197,59 @@ export class SyncConnection {
       return;
     }
     const { reply, isSyncStep2, error } = applySyncFrame(frame, doc, this);
+    const hasRelayEveryEdit = isSyncStep2 && this.finishRequest(frame.docName);
     // The only reply is the state that the relay misses.
     if (reply !== null && this.direction !== "receive") {
-      this.send(reply);
+      this.sendUpdate(frame.docName, reply);
     }
     if (error !== null) {
-      console.error(`Collab: the relay sent a damaged update for ${frame.docName}`, error);
+      console.error(`Sync Notes: the relay sent a damaged update for ${frame.docName}`, error);
       return;
     }
     if (isSyncStep2) {
-      this.events.onDocSynced(frame.docName);
+      this.events.onDocSynced(frame.docName, hasRelayEveryEdit);
     }
   }
 
-  private send(frame: Uint8Array): void {
-    if (this.socket?.readyState === WebSocket.OPEN) {
-      this.socket.send(frame);
+  private sendRequest(docName: string, doc: Y.Doc): void {
+    if (!this.send(encodeSyncStep1Frame(docName, doc))) {
+      return;
     }
+    const progress = this.progressByDocName.get(docName) ?? { unansweredRequests: [], hasFirstAnswer: false, hasUnsentUpdate: false };
+    progress.unansweredRequests.push({ canProveEdits: progress.hasFirstAnswer });
+    this.progressByDocName.set(docName, progress);
+  }
+
+  /** Returns whether the answer proves that the relay has every update that this device made. */
+  private finishRequest(docName: string): boolean {
+    const progress = this.progressByDocName.get(docName);
+    const request = progress?.unansweredRequests.shift();
+    if (progress === undefined || request === undefined) {
+      return false;
+    }
+    progress.hasFirstAnswer = true;
+    return this.direction !== "receive" && request.canProveEdits && !progress.hasUnsentUpdate;
+  }
+
+  private sendUpdate(docName: string, frame: Uint8Array): void {
+    const progress = this.progressByDocName.get(docName);
+    if (!this.send(frame) && progress !== undefined) {
+      progress.hasUnsentUpdate = true;
+    }
+  }
+
+  /** Returns false when the frame was not sent. */
+  private send(frame: Uint8Array): boolean {
+    if (this.socket?.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    if (frame.length > MAX_FRAME_BYTES) {
+      // The relay would close the connection, and each reconnect would send the same frame again.
+      console.error("Sync Notes: a note is larger than the 16 MB that the relay accepts, so its last changes do not sync");
+      return false;
+    }
+    this.socket.send(frame);
+    return true;
   }
 
   private clearConnectTimer(): void {
