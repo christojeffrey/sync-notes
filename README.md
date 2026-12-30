@@ -31,5 +31,5 @@ Start with the device that has your notes, and use an empty vault on each other 
 ## More
 
 - [Sync details](docs/sync-details.md): conflicts, limits, and how to recover notes
-- [Headless client](packages/headless/README.md): sync a computer without Obsidian
+- [`sync-notes` command](packages/headless/README.md): sync a folder on a Linux computer without Obsidian
 - [Development](docs/development.md): run the tests and try the plugin on one computer

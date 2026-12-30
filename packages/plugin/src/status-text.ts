@@ -1,3 +1,4 @@
+import { describeConnectionFailure } from "./connection-failure";
 import type { SyncStatus } from "./folder-sync";
 import { describeServerAddress } from "./server-address";
 
@@ -33,11 +34,11 @@ export function describeSyncStatus(status: SyncStatus, vaultName: string): Statu
     case "synced":
       return describeConnection("Connected", `${status.noteCount} notes synced`, status.serverUrl);
     case "offline":
-      return describeFailure("No server answers. Check that the server and Tailscale are on.");
+      return describeFailure(describeConnectionFailure(status.kind));
     case "wrongPassword":
-      return describeProblem("The password is wrong.");
+      return describeProblem(describeConnectionFailure(status.kind));
     case "differentServer":
-      return describeFailure("The address leads to another server than the one that has your notes.");
+      return describeFailure(describeConnectionFailure(status.kind));
     case "stopped":
       return describeFailure("The sync stopped.");
     case "joinRefused":

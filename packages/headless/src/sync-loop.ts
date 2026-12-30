@@ -17,6 +17,7 @@ export class SyncLoop {
     private readonly folderPath: string,
     private readonly folderMirror: FolderMirror,
     private readonly onFirstSync: () => void,
+    private readonly onPass: () => void = () => {},
   ) {}
 
   async run(): Promise<void> {
@@ -48,6 +49,7 @@ export class SyncLoop {
           this.onFirstSync();
         }
       }
+      this.onPass();
       await Bun.sleep(PASS_GAP_MILLIS);
       if (!isSynced || !this.folderMirror.hasUnconfirmedChanges) {
         await this.waitForChange();

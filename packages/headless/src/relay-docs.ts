@@ -1,6 +1,6 @@
 import * as Y from "yjs";
-import { FOLDER_DOC_NAME, getAttachmentHashes, getFilePaths, isNotePath } from "@obsidian-collab/protocol";
-import { SyncConnection, type SyncConnectionEvents } from "@obsidian-collab/plugin/src/sync-connection";
+import { type DeviceCredentials, FOLDER_DOC_NAME, getAttachmentHashes, getFilePaths, isNotePath } from "@obsidian-collab/protocol";
+import { type ConnectionStatus, SyncConnection, type SyncConnectionEvents } from "@obsidian-collab/plugin/src/sync-connection";
 import { isSyncablePath } from "./local-folder";
 import type { BlobClient } from "./blob-client";
 import type { ProblemLog } from "./problem-log";
@@ -9,9 +9,8 @@ import type { SyncedFileStore } from "./synced-file-store";
 const ANSWER_TIMEOUT_MILLIS = 30_000;
 
 export type RelayDocsOptions = {
-  serverUrl: string;
-  vaultName: string;
-  password: string;
+  serverUrls: string[];
+  credentials: DeviceCredentials;
   isDownloadOnly: boolean;
   blobClient: BlobClient;
   syncedFileStore: SyncedFileStore;
@@ -31,7 +30,8 @@ export class RelayDocs {
   private isFolderStateSaved = false;
   /** When this device last asked the relay for each note. */
   private readonly requestMillisByNoteId = new Map<string, number>();
-  isPasswordWrong = false;
+  /** Keeps the reason of the last failure while this device tries again. */
+  connectionStatus: ConnectionStatus | null = null;
   /** Null while this device is not connected. */
   connectionId: string | null = null;
   /** Called when the next pass may have work from the relay. */
@@ -48,24 +48,21 @@ export class RelayDocs {
         this.connectionId = null;
         if (status.kind === "connected") {
           this.connectionId = crypto.randomUUID();
-          options.blobClient.blobToken = status.blobToken;
+          options.blobClient.useConnection(status.serverUrl, status.blobToken);
           this.noteDocs.forEach((_noteDoc, fileId) => this.requestMillisByNoteId.set(fileId, Date.now()));
         }
-        if (status.kind === "offline") {
+        if (status.kind === "connecting") {
+          return;
+        }
+        if (status.kind !== "connected") {
           this.receivedDocNames.clear();
         }
-        this.isPasswordWrong = status.kind === "wrongPassword";
-        if (this.isPasswordWrong) {
-          this.onDocChange();
-        }
-        if (status.kind !== "connecting") {
-          options.log(`Connection: ${status.kind}`);
-        }
+        this.connectionStatus = status;
+        options.log(`Connection: ${status.kind}`);
+        this.onDocChange();
       },
     };
-    // The relay proves that it knows the password, so this client does not need its key.
-    const credentials = { vaultName: options.vaultName, password: options.password, serverKey: null };
-    this.connection = new SyncConnection([options.serverUrl], credentials, events, direction);
+    this.connection = new SyncConnection(options.serverUrls, options.credentials, events, direction);
   }
 
   start(): void {
@@ -94,8 +91,12 @@ export class RelayDocs {
     return this.receivedDocNames.has(fileId);
   }
 
-  get hasReceivedAllNotes(): boolean {
-    return [...this.noteDocs.keys()].every((fileId) => this.receivedDocNames.has(fileId));
+  get noteCount(): number {
+    return this.noteDocs.size;
+  }
+
+  get receivedNoteCount(): number {
+    return [...this.noteDocs.keys()].filter((fileId) => this.receivedDocNames.has(fileId)).length;
   }
 
   /** Leaves out an entry that no device can write, which a faulty client can add. */

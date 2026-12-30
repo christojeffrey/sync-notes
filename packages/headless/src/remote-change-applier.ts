@@ -20,6 +20,9 @@ export type RemoteChangeApplierOptions = {
 
 /** Writes what other devices changed to the folder on disk. */
 export class RemoteChangeApplier {
+  /** True after a local file moved aside, until the next scan sends it. The watcher does not report every such move. */
+  hasUnsentConflictFile = false;
+
   constructor(private readonly options: RemoteChangeApplierOptions) {}
 
   /** Finds the writes that finished right before a crash, so that they do not look like edits by a person. */
@@ -168,6 +171,7 @@ export class RemoteChangeApplier {
       return false;
     }
     const conflictPath = await localFolder.moveAside(path);
+    this.hasUnsentConflictFile = true;
     log(`Conflict: another device has a different ${path}, and the local file is now ${conflictPath}`);
     return true;
   }

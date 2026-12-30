@@ -1,54 +1,50 @@
-# Headless client
+# Sync a folder without Obsidian
 
-Keeps a folder on a computer without Obsidian in sync with the server, as the plugin does inside Obsidian. It syncs when a file or a note changes, and scans the whole folder every 5 minutes.
+`sync-notes` keeps a folder on a Linux computer in sync with your other devices, in the background. It needs [Bun](https://bun.sh) and systemd, which most Linux computers have.
 
-## Run it as a service
+## Install
 
-Save this as `~/.config/systemd/user/collab-headless.service`. `relay.env` holds `SYNC_PASSWORD`.
+Get this repository on that computer, then run in it:
 
-```ini
-[Unit]
-Description=Collab folder sync without Obsidian
-After=collab-relay.service
-
-[Service]
-WorkingDirectory=%h/projects/obsidian-collab/packages/headless
-EnvironmentFile=%h/.config/collab/relay.env
-Environment=SERVER_URL=ws://localhost:8787
-Environment=VAULT_NAME=Work
-Environment=FOLDER_PATH=%h/Documents/obsidian/projects
-Environment=STATE_PATH=%h/.local/state/collab-headless/state.sqlite
-ExecStart=%h/.bun/bin/bun src/main.ts
-Restart=on-failure
-RestartSec=5
-RestartPreventExitStatus=2
-
-[Install]
-WantedBy=default.target
+```bash
+bun install
 ```
 
 ```bash
-systemctl --user enable --now collab-headless
+cd packages/headless && bun link
 ```
+
+Keep the repository where it is, because the command runs from there. After you move it, run `bun link` and `sync-notes on` again.
+
+## Connect a folder
 
 ```bash
-journalctl --user -u collab-headless -f
+cd ~/Documents/notes && sync-notes setup
 ```
 
-## Settings
+It asks for the vault name, the password and the server addresses, as the plugin does. It suggests the servers that it finds on Tailscale. Enter several addresses in the order in which it should try them.
 
-| Variable | Use |
+When both the server and the folder have notes, it asks before it combines them.
+
+## Use it
+
+Run these in the folder. `status` works from anywhere.
+
+| Command | What it does |
 |---|---|
-| `STATE_PATH` | Remembers what was synced. Use a new file when you change the vault name, the folder or the server. |
-| `VAULT_NAME` | The vault name in the Sync Notes settings of the other devices. |
-| `DOWNLOAD_ONLY=1` | Files follow the server, and no local change is sent. |
+| `sync-notes status` | Shows every synced folder, and what is wrong with it. |
+| `sync-notes set` | Shows the settings of the folder. |
+| `sync-notes set vault-name Personal` | Syncs the folder with another vault. |
+| `sync-notes set addresses 192.168.1.20 raspberrypi` | Replaces the addresses, first choice first. |
+| `sync-notes set password` | Asks for the new password. |
+| `sync-notes set download-only on` | The folder gets every change and sends none. |
+| `sync-notes off` | Stops the sync, also after a restart. |
+| `sync-notes on` | Starts it again. |
+| `sync-notes remove` | Forgets the folder. Your notes stay. |
 
-The service exits with code 2 and does not start again by itself in these cases. The journal shows the reason.
+A change of the vault name, the addresses or the password is checked with the server first. When the server refuses it, nothing changes.
 
-- The server refuses the password.
-- A setting is missing.
-- The shared folder does not exist.
-- The state file is about another vault or folder.
+A script can give the answers of `setup`, one on each line of the input.
 
 ## What happens in a conflict
 
@@ -65,13 +61,16 @@ The service exits with code 2 and does not start again by itself in these cases.
 ## What does not sync
 
 - Symbolic links, and everything behind them.
-- A note larger than 16 MB with its edit history, or an attachment larger than 128 MB. The journal shows it.
-- A note that is damaged on the server. The journal shows it after some time, and the other notes sync.
+- A note larger than 16 MB with its edit history, or an attachment larger than 128 MB. `sync-notes status` shows it.
+- A note that is damaged on the server. `sync-notes status` shows it after some time, and the other notes sync.
 
 ## Undo a mass delete
 
-Stop the service first: `systemctl --user stop collab-headless`. Also stop the device that sent the deletes, or it can send them again.
+Run `sync-notes off` in the folder first. Also stop the device that sent the deletes, or it can send them again.
 
-Then move the files from `.trash` back to their old places and start the service. It sends them as new files to every device.
+Then move the files from `.trash` back to their old places and run `sync-notes on`. It sends them as new files to every device.
 
-Do not restore an older copy of the state file. A note that changed since then can get the same text twice. Move the state file away instead.
+## Where it keeps its data
+
+- `~/.config/sync-notes`: the settings with the password. Only your user can read them.
+- `~/.local/state/sync-notes`: what was synced. Do not restore an older copy of it, because a note that changed since then can get the same text twice.

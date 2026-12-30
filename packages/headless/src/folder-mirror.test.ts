@@ -86,12 +86,11 @@ class TestDevice {
 
   private makeFolderMirror(): FolderMirror {
     this.folderMirror = new FolderMirror({
-      serverUrl: this.relay.serverUrl,
-      vaultName: VAULT_NAME,
-      password: PASSWORD,
+      serverUrls: [this.relay.serverUrl],
+      credentials: { vaultName: VAULT_NAME, password: PASSWORD, serverKey: null },
       localFolder: new LocalFolder(this.folderPath),
       syncedFileStore: new SyncedFileStore(this.stateDatabase),
-      blobClient: new BlobClient(this.relay.serverUrl),
+      blobClient: new BlobClient(),
       isDownloadOnly: this.isDownloadOnly,
       log: (message) => this.logs.push(message),
     });

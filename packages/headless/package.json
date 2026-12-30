@@ -2,8 +2,8 @@
   "name": "@obsidian-collab/headless",
   "private": true,
   "type": "module",
-  "scripts": {
-    "start": "bun src/main.ts"
+  "bin": {
+    "sync-notes": "./src/sync-notes.ts"
   },
   "dependencies": {
     "@obsidian-collab/plugin": "workspace:*",
