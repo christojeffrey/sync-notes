@@ -1,9 +1,11 @@
 /** Reads and writes attachments on the relay, which serves them over HTTP on the host and port of its WebSocket. */
 export class BlobClient {
-  /** The relay gives a new token to each connection. */
-  blobToken = "";
+  private connection: { serverUrl: string; blobToken: string } | null = null;
 
-  constructor(private readonly serverUrl: string) {}
+  /** Each connection can have another address, and gets a new token from the relay. */
+  useConnection(serverUrl: string, blobToken: string): void {
+    this.connection = { serverUrl, blobToken };
+  }
 
   async uploadBlob(hash: string, bytes: Uint8Array<ArrayBuffer>): Promise<void> {
     await this.request(hash, { method: "PUT", body: bytes });
@@ -25,10 +27,14 @@ export class BlobClient {
   }
 
   private async request(blobName: string, init: RequestInit): Promise<Response> {
-    const blobUrl = new URL(this.serverUrl);
+    if (this.connection === null) {
+      throw new Error("no server is connected");
+    }
+    const { serverUrl, blobToken } = this.connection;
+    const blobUrl = new URL(serverUrl);
     blobUrl.protocol = blobUrl.protocol === "wss:" ? "https:" : "http:";
     blobUrl.pathname = `/blobs/${blobName}`;
-    const response = await fetch(blobUrl, { ...init, headers: { Authorization: `Bearer ${this.blobToken}` } });
+    const response = await fetch(blobUrl, { ...init, headers: { Authorization: `Bearer ${blobToken}` } });
     if (!response.ok) {
       throw new Error(`The server answered ${response.status} for the blob ${blobName}`);
     }

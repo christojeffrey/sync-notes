@@ -1,4 +1,4 @@
-import { renamePathCollisions } from "@obsidian-collab/protocol";
+import { type DeviceCredentials, renamePathCollisions } from "@obsidian-collab/protocol";
 import type { BlobClient } from "./blob-client";
 import { LocalChangeSender } from "./local-change-sender";
 import { areSyncedFilesGone } from "./lost-folder";
@@ -9,9 +9,9 @@ import { RemoteChangeApplier } from "./remote-change-applier";
 import type { SyncedFileStore } from "./synced-file-store";
 
 export type FolderMirrorOptions = {
-  serverUrl: string;
-  vaultName: string;
-  password: string;
+  /** In the order in which they are tried. */
+  serverUrls: string[];
+  credentials: DeviceCredentials;
   localFolder: LocalFolder;
   syncedFileStore: SyncedFileStore;
   blobClient: BlobClient;
@@ -20,7 +20,10 @@ export type FolderMirrorOptions = {
   log: (message: string) => void;
 };
 
-export class WrongPasswordError extends Error {}
+export type MirrorStatus =
+  | { kind: "connecting" | "offline" | "wrongPassword" | "differentServer" }
+  | { kind: "syncing"; receivedNoteCount: number; noteCount: number }
+  | { kind: "synced"; noteCount: number; problems: string[] };
 
 /**
  * Keeps a folder on disk equal to the folder doc, the note docs and the relay's blobs, without Obsidian.
@@ -30,9 +33,11 @@ export class FolderMirror {
   private readonly relayDocs: RelayDocs;
   private readonly localChangeSender: LocalChangeSender;
   private readonly remoteChangeApplier: RemoteChangeApplier;
+  private readonly problemLog: ProblemLog;
 
   constructor(private readonly options: FolderMirrorOptions) {
     const problemLog = new ProblemLog(options.log);
+    this.problemLog = problemLog;
     this.relayDocs = new RelayDocs({ ...options, problemLog });
     this.localChangeSender = new LocalChangeSender({ ...options, problemLog, relayDocs: this.relayDocs });
     this.remoteChangeApplier = new RemoteChangeApplier({ ...options, problemLog, relayDocs: this.relayDocs });
@@ -50,11 +55,26 @@ export class FolderMirror {
   }
 
   get hasUnconfirmedChanges(): boolean {
-    return this.localChangeSender.hasUnconfirmedChanges;
+    return this.localChangeSender.hasUnconfirmedChanges || this.remoteChangeApplier.hasUnsentConflictFile;
   }
 
   get hasReceivedAllNotes(): boolean {
-    return this.relayDocs.isFolderReceived && this.relayDocs.hasReceivedAllNotes;
+    const { isFolderReceived, receivedNoteCount, noteCount } = this.relayDocs;
+    return isFolderReceived && receivedNoteCount === noteCount;
+  }
+
+  /** The status after a pass. */
+  get status(): MirrorStatus {
+    const { connectionStatus, receivedNoteCount, noteCount } = this.relayDocs;
+    if (connectionStatus === null || connectionStatus.kind === "stopped" || connectionStatus.kind === "connecting") {
+      return { kind: "connecting" };
+    }
+    if (connectionStatus.kind !== "connected") {
+      return { kind: connectionStatus.kind };
+    }
+    return this.hasReceivedAllNotes
+      ? { kind: "synced", noteCount, problems: this.problemLog.listCurrentProblems() }
+      : { kind: "syncing", receivedNoteCount, noteCount };
   }
 
   /** False for a file that this class wrote itself. */
@@ -73,11 +93,12 @@ export class FolderMirror {
    */
   async syncOnce(isDiskScanned: boolean): Promise<boolean> {
     const { relayDocs, localChangeSender, remoteChangeApplier } = this;
-    if (relayDocs.isPasswordWrong) {
-      throw new WrongPasswordError("The server refused the password.");
-    }
     if (!relayDocs.isFolderReceived) {
       return false;
+    }
+    if (isDiskScanned) {
+      this.problemLog.forgetCurrentProblems();
+      remoteChangeApplier.hasUnsentConflictFile = false;
     }
     relayDocs.updateNoteDocs();
     relayDocs.logUnansweredNotes();

@@ -1,25 +1,12 @@
 import { requestUrl } from "obsidian";
-import { RELAY_ANSWER, RELAY_CHECK_PATH, RELAY_PORT } from "@obsidian-collab/protocol";
+import { RELAY_ANSWER, RELAY_CHECK_PATH } from "@obsidian-collab/protocol";
+import { type TailscaleStatus, listOwnDeviceHosts } from "./tailscale-devices";
 
 const CHECK_TIMEOUT_MILLIS = 3000;
-const TAILSCALE_TIMEOUT_MILLIS = 5000;
-
-// Obsidian on a Mac does not get the PATH of the terminal.
-const TAILSCALE_PROGRAMS = [
-  "tailscale",
-  "/usr/local/bin/tailscale",
-  "/opt/homebrew/bin/tailscale",
-  "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
-];
-
-type TailscaleDevice = { DNSName: string; UserID: number; Online: boolean };
-export type TailscaleStatus = { Self: TailscaleDevice; Peer: Record<string, TailscaleDevice> | null };
 
 /** Finds the relays on the other Tailscale devices of the same account. Throws when Tailscale does not run on this computer. */
-export async function findRelayUrls(readStatus: () => Promise<TailscaleStatus> = readTailscaleStatus): Promise<string[]> {
-  const status = await readStatus();
-  const ownDevices = Object.values(status.Peer ?? {}).filter(({ Online, UserID }) => Online && UserID === status.Self.UserID);
-  const relayHosts = ownDevices.map(({ DNSName }) => `${DNSName.replace(/\.$/, "")}:${RELAY_PORT}`);
+export async function findRelayUrls(readStatus?: () => Promise<TailscaleStatus>): Promise<string[]> {
+  const relayHosts = await listOwnDeviceHosts(readStatus);
   const areRelays = await Promise.all(relayHosts.map(isRelay));
   return relayHosts.filter((_relayHost, index) => areRelays[index]).map((relayHost) => `ws://${relayHost}`);
 }
@@ -41,25 +28,4 @@ async function isRelay(relayHost: string): Promise<boolean> {
   const answer = requestUrl(`http://${relayHost}${RELAY_CHECK_PATH}`).then(({ text }) => text === RELAY_ANSWER);
   const timeout = new Promise<boolean>((resolve) => window.setTimeout(() => resolve(false), CHECK_TIMEOUT_MILLIS));
   return Promise.race([answer.catch(() => false), timeout]);
-}
-
-async function readTailscaleStatus(): Promise<TailscaleStatus> {
-  for (const program of TAILSCALE_PROGRAMS) {
-    try {
-      return JSON.parse(await runProgram(program)) as TailscaleStatus;
-    } catch (error) {
-      console.debug(`Sync Notes: ${program} did not give the Tailscale status`, error);
-    }
-  }
-  throw new Error("Sync Notes: Tailscale does not run on this computer");
-}
-
-async function runProgram(program: string): Promise<string> {
-  const { execFile } = await import("child_process");
-  // On a Mac this variable makes the Tailscale app act as a command-line program instead of opening its window.
-  const env = { ...process.env, TAILSCALE_BE_CLI: "1" };
-  const options = { env, timeout: TAILSCALE_TIMEOUT_MILLIS, maxBuffer: 16 * 1024 * 1024 };
-  return new Promise((resolve, reject) => {
-    execFile(program, ["status", "--json"], options, (error, output) => (error === null ? resolve(output) : reject(error)));
-  });
 }

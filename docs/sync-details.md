@@ -14,7 +14,7 @@ To get deleted notes back, move them out of a `.trash` folder. The device sends 
 
 Restoring the server's database `sync.sqlite` alone does not undo deletes. Every device remembers the deletes and sends them to the server again.
 
-When the server loses its database, it is a new server for your devices, and they refuse it. Remove every address on each device and add it again.
+When the server loses its database, it is a new server for your devices, and they refuse it. Remove every address on each device and add it again. In a folder without Obsidian, run `sync-notes set addresses` with the same addresses.
 
 Each device then sends its notes again. The headless client also sends the attachments again.
 
