@@ -12,12 +12,21 @@ import {
 
 const FIRST_RECONNECT_DELAY_MILLIS = 1000;
 const LONGEST_RECONNECT_DELAY_MILLIS = 30000;
+// An unreachable address, such as a Tailscale IP while Tailscale is off, can take over a minute to fail by itself.
+const CONNECT_TIMEOUT_MILLIS = 5000;
 
 type AwarenessChange = { added: number[]; updated: number[]; removed: number[] };
 
+export type ConnectionStatus =
+  | { kind: "connecting"; serverUrl: string }
+  | { kind: "connected"; serverUrl: string }
+  | { kind: "offline" }
+  | { kind: "wrongSecret" }
+  | { kind: "stopped" };
+
 export type SyncConnectionEvents = {
   onDocSynced: (docName: string) => void;
-  onWrongSecret: () => void;
+  onStatusChange: (status: ConnectionStatus) => void;
 };
 
 /** One WebSocket to the relay server that carries every doc of the shared folder. */
@@ -25,6 +34,8 @@ export class SyncConnection {
   private socket: WebSocket | null = null;
   private reconnectDelayMillis = FIRST_RECONNECT_DELAY_MILLIS;
   private reconnectTimer: number | null = null;
+  private connectTimer: number | null = null;
+  private serverUrlIndex = 0;
   private isStopped = false;
   private readonly docs = new Map<string, Y.Doc>();
   private readonly awarenessByDocName = new Map<string, Awareness>();
@@ -32,16 +43,23 @@ export class SyncConnection {
   private readonly awarenessListeners = new Map<string, (change: AwarenessChange, origin: unknown) => void>();
 
   constructor(
-    private readonly serverUrl: string,
+    /** Tried in order: each lost or failed connection moves to the next URL. */
+    private readonly serverUrls: string[],
     private readonly secret: string,
     private readonly events: SyncConnectionEvents,
   ) {}
 
   connect(): void {
     this.isStopped = false;
-    const socket = new WebSocket(this.serverUrl);
+    const serverUrl = this.serverUrls[this.serverUrlIndex]!;
+    const socket = new WebSocket(serverUrl);
     socket.binaryType = "arraybuffer";
+    // The relay answers only after it accepts the secret, so the first frame proves the connection.
+    let hasReceivedFrame = false;
+    this.events.onStatusChange({ kind: "connecting", serverUrl });
+    this.connectTimer = window.setTimeout(() => socket.close(), CONNECT_TIMEOUT_MILLIS);
     socket.onopen = () => {
+      this.clearConnectTimer();
       this.reconnectDelayMillis = FIRST_RECONNECT_DELAY_MILLIS;
       socket.send(this.secret);
       for (const [docName, doc] of this.docs) {
@@ -51,13 +69,25 @@ export class SyncConnection {
         socket.send(encodeAwarenessFrame(docName, awareness, [awareness.clientID]));
       }
     };
-    socket.onmessage = (event: MessageEvent<ArrayBuffer>) => this.readFrame(new Uint8Array(event.data));
+    socket.onmessage = (event: MessageEvent<ArrayBuffer>) => {
+      if (!hasReceivedFrame) {
+        hasReceivedFrame = true;
+        this.events.onStatusChange({ kind: "connected", serverUrl });
+      }
+      this.readFrame(new Uint8Array(event.data));
+    };
     socket.onclose = (event) => {
+      this.clearConnectTimer();
       this.socket = null;
-      if (event.code === WRONG_SECRET_CLOSE_CODE) {
-        this.events.onWrongSecret();
+      if (this.isStopped) {
         return;
       }
+      if (event.code === WRONG_SECRET_CLOSE_CODE) {
+        this.events.onStatusChange({ kind: "wrongSecret" });
+        return;
+      }
+      this.events.onStatusChange({ kind: "offline" });
+      this.serverUrlIndex = (this.serverUrlIndex + 1) % this.serverUrls.length;
       this.scheduleReconnect();
     };
     this.socket = socket;
@@ -68,10 +98,12 @@ export class SyncConnection {
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer);
     }
+    this.clearConnectTimer();
     this.socket?.close();
     for (const docName of [...this.docs.keys()]) {
       this.removeDoc(docName);
     }
+    this.events.onStatusChange({ kind: "stopped" });
   }
 
   addDoc(docName: string, doc: Y.Doc): void {
@@ -140,6 +172,13 @@ export class SyncConnection {
   private send(frame: Uint8Array): void {
     if (this.socket?.readyState === WebSocket.OPEN) {
       this.socket.send(frame);
+    }
+  }
+
+  private clearConnectTimer(): void {
+    if (this.connectTimer !== null) {
+      window.clearTimeout(this.connectTimer);
+      this.connectTimer = null;
     }
   }
 

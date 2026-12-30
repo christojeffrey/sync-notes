@@ -1,6 +1,15 @@
 import { expect, test } from "bun:test";
 import * as Y from "yjs";
-import { addFile, deleteFile, getFilePaths, renameFile, renamePathCollisions } from "./folder-doc";
+import {
+  addAttachment,
+  addFile,
+  changeAttachmentHash,
+  deleteFile,
+  getAttachmentHashes,
+  getFilePaths,
+  renameFile,
+  renamePathCollisions,
+} from "./folder-doc";
 
 function exchangeUpdates(firstDoc: Y.Doc, secondDoc: Y.Doc): void {
   Y.applyUpdate(secondDoc, Y.encodeStateAsUpdate(firstDoc));
@@ -59,4 +68,38 @@ test("a rename to the current path writes no update, so a vault event for a sync
   deleteFile(folderDoc, "missing-file-id");
 
   expect(updateCount).toBe(0);
+});
+
+test("an attachment added on one device reaches the other device with its path and hash", () => {
+  const laptopDoc = new Y.Doc();
+  const phoneDoc = new Y.Doc();
+
+  const fileId = addAttachment(laptopDoc, "attachments/diagram.png", "hash-1");
+  exchangeUpdates(laptopDoc, phoneDoc);
+
+  expect(getFilePaths(phoneDoc).toJSON()).toEqual({ [fileId]: "attachments/diagram.png" });
+  expect(getAttachmentHashes(phoneDoc).toJSON()).toEqual({ [fileId]: "hash-1" });
+});
+
+test("a changed attachment keeps its file id and gets the new hash on the other device", () => {
+  const laptopDoc = new Y.Doc();
+  const phoneDoc = new Y.Doc();
+  const fileId = addAttachment(laptopDoc, "diagram.png", "hash-1");
+  exchangeUpdates(laptopDoc, phoneDoc);
+
+  changeAttachmentHash(laptopDoc, fileId, "hash-2");
+  exchangeUpdates(laptopDoc, phoneDoc);
+
+  expect(getFilePaths(phoneDoc).toJSON()).toEqual({ [fileId]: "diagram.png" });
+  expect(getAttachmentHashes(phoneDoc).toJSON()).toEqual({ [fileId]: "hash-2" });
+});
+
+test("a deleted attachment loses its path and its hash", () => {
+  const folderDoc = new Y.Doc();
+  const fileId = addAttachment(folderDoc, "diagram.png", "hash-1");
+
+  deleteFile(folderDoc, fileId);
+
+  expect(getFilePaths(folderDoc).toJSON()).toEqual({});
+  expect(getAttachmentHashes(folderDoc).toJSON()).toEqual({});
 });

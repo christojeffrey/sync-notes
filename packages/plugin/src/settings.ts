@@ -2,7 +2,7 @@ import { type App, PluginSettingTab, Setting } from "obsidian";
 import type CollabPlugin from "./main";
 
 export type CollabSettings = {
-  serverUrl: string;
+  serverUrls: string[];
   deviceName: string;
   folderPath: string;
   /** True after this vault's folder first synced with the server; until then the join rule for an empty folder applies. */
@@ -10,7 +10,7 @@ export type CollabSettings = {
 };
 
 export const DEFAULT_SETTINGS: CollabSettings = {
-  serverUrl: "ws://localhost:8787",
+  serverUrls: ["ws://localhost:8787"],
   deviceName: "",
   folderPath: "",
   hasJoined: false,
@@ -32,9 +32,11 @@ export class CollabSettingTab extends PluginSettingTab {
     const settings = this.plugin.settings;
 
     new Setting(containerEl)
-      .setName("Server URL")
-      .setDesc("The WebSocket address of your sync server.")
-      .addText((text) => text.setValue(settings.serverUrl).onChange((value) => (settings.serverUrl = value.trim())));
+      .setName("Server URLs")
+      .setDesc("The WebSocket addresses of your sync server, separated by commas. After a lost or failed connection, the plugin tries the next address.")
+      .addText((text) =>
+        text.setValue(settings.serverUrls.join(", ")).onChange((value) => (settings.serverUrls = parseServerUrls(value))),
+      );
 
     new Setting(containerEl)
       .setName("Secret")
@@ -53,7 +55,7 @@ export class CollabSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("Shared folder")
-      .setDesc("The vault folder to sync. On a second device, this folder must be empty or missing.")
+      .setDesc("The vault folder to sync. Leave it empty to sync the whole vault. On a second device, this folder or vault must have no notes.")
       .addText((text) => text.setValue(settings.folderPath).onChange((value) => (settings.folderPath = value.trim())));
 
     new Setting(containerEl)
@@ -61,4 +63,11 @@ export class CollabSettingTab extends PluginSettingTab {
       .setDesc("Saves these settings and starts the sync again.")
       .addButton((button) => button.setButtonText("Connect").setCta().onClick(() => this.plugin.saveSettingsAndRestartSync()));
   }
+}
+
+function parseServerUrls(value: string): string[] {
+  return value
+    .split(",")
+    .map((serverUrl) => serverUrl.trim())
+    .filter((serverUrl) => serverUrl !== "");
 }

@@ -11,7 +11,10 @@ import {
   encodeDocUpdateFrame,
   encodeSyncStep1Frame,
 } from "@obsidian-collab/protocol";
+import { BlobStore, isBlobHash } from "./blob-store";
 import { DocUpdateStore } from "./doc-update-store";
+
+const BLOB_PATH_PREFIX = "/blobs/";
 
 type SocketState = {
   isAuthenticated: boolean;
@@ -33,10 +36,12 @@ export type SyncServerOptions = {
   port: number;
   secret: string;
   database: Database;
+  blobFolderPath: string;
 };
 
-export function startSyncServer({ port, secret, database }: SyncServerOptions): Server<SocketState> {
+export function startSyncServer({ port, secret, database, blobFolderPath }: SyncServerOptions): Server<SocketState> {
   const docUpdateStore = new DocUpdateStore(database);
+  const blobStore = new BlobStore(blobFolderPath);
   const rooms = new Map<string, Room>();
   const secretHash = hashSecret(secret);
 
@@ -142,9 +147,30 @@ export function startSyncServer({ port, secret, database }: SyncServerOptions): 
     }
   }
 
+  async function answerBlobRequest(request: Request, hash: string): Promise<Response> {
+    const sentSecret = request.headers.get("Authorization")?.replace(/^Bearer /, "") ?? "";
+    if (!secretMatches(sentSecret, secretHash)) {
+      return new Response("Wrong secret.", { status: 401 });
+    }
+    if (!isBlobHash(hash)) {
+      return new Response("A blob path is a lowercase SHA-256 hash.", { status: 400 });
+    }
+    if (request.method === "GET") {
+      return blobStore.readBlob(hash);
+    }
+    if (request.method === "PUT") {
+      return blobStore.writeBlob(hash, request);
+    }
+    return new Response("Use GET or PUT.", { status: 405 });
+  }
+
   return Bun.serve<SocketState>({
     port,
     fetch(request, server) {
+      const { pathname } = new URL(request.url);
+      if (pathname.startsWith(BLOB_PATH_PREFIX)) {
+        return answerBlobRequest(request, pathname.slice(BLOB_PATH_PREFIX.length));
+      }
       const upgraded = server.upgrade(request, {
         data: { isAuthenticated: false, docIds: new Set(), awarenessClientIdsByDocId: new Map() },
       });

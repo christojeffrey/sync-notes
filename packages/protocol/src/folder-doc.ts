@@ -1,8 +1,18 @@
 import * as Y from "yjs";
 
-/** Maps each file id to the note's path, relative to the shared folder. */
+/** Maps each file id to the file's path, relative to the shared folder. */
 export function getFilePaths(folderDoc: Y.Doc): Y.Map<string> {
   return folderDoc.getMap<string>("files");
+}
+
+/** Maps the file id of each attachment to the SHA-256 hash of its bytes, which name its blob on the relay. */
+export function getAttachmentHashes(folderDoc: Y.Doc): Y.Map<string> {
+  return folderDoc.getMap<string>("attachmentHashes");
+}
+
+/** A note has a note doc with its text; every other file is an attachment with a blob on the relay. */
+export function isNotePath(path: string): boolean {
+  return path.endsWith(".md");
 }
 
 export function findFileId(folderDoc: Y.Doc, path: string): string | undefined {
@@ -20,6 +30,23 @@ export function addFile(folderDoc: Y.Doc, path: string): string {
   return fileId;
 }
 
+/** Adds the hash and the path in one transaction, so another device never sees an attachment without its hash. */
+export function addAttachment(folderDoc: Y.Doc, path: string, hash: string): string {
+  const fileId = crypto.randomUUID();
+  folderDoc.transact(() => {
+    getAttachmentHashes(folderDoc).set(fileId, hash);
+    getFilePaths(folderDoc).set(fileId, path);
+  });
+  return fileId;
+}
+
+export function changeAttachmentHash(folderDoc: Y.Doc, fileId: string, hash: string): void {
+  const attachmentHashes = getAttachmentHashes(folderDoc);
+  if (attachmentHashes.get(fileId) !== hash) {
+    attachmentHashes.set(fileId, hash);
+  }
+}
+
 export function renameFile(folderDoc: Y.Doc, fileId: string, newPath: string): void {
   const filePaths = getFilePaths(folderDoc);
   if (filePaths.get(fileId) !== newPath) {
@@ -29,9 +56,14 @@ export function renameFile(folderDoc: Y.Doc, fileId: string, newPath: string): v
 
 export function deleteFile(folderDoc: Y.Doc, fileId: string): void {
   const filePaths = getFilePaths(folderDoc);
-  if (filePaths.has(fileId)) {
-    filePaths.delete(fileId);
+  const attachmentHashes = getAttachmentHashes(folderDoc);
+  if (!filePaths.has(fileId)) {
+    return;
   }
+  folderDoc.transact(() => {
+    filePaths.delete(fileId);
+    attachmentHashes.delete(fileId);
+  });
 }
 
 /**

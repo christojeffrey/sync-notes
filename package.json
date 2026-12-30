@@ -8,7 +8,7 @@
     "build:plugin": "bun run --cwd packages/plugin build",
     "dev:vaults": "bun scripts/create-dev-vaults.ts",
     "test": "bun test",
-    "typecheck": "tsc -p packages/protocol && tsc -p packages/server && tsc -p packages/plugin",
+    "typecheck": "tsc -p packages/protocol && tsc -p packages/server && tsc -p packages/plugin && tsc -p packages/headless",
     "lint": "eslint ."
   },
   "dependencies": {

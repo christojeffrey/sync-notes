@@ -1,5 +1,8 @@
 import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Awareness, applyAwarenessUpdate } from "y-protocols/awareness";
 import * as Y from "yjs";
 import {
@@ -28,7 +31,8 @@ afterEach(() => {
 });
 
 function startServer(database = new Database(":memory:")): number {
-  const server = startSyncServer({ port: 0, secret: SECRET, database });
+  const blobFolderPath = mkdtempSync(join(tmpdir(), "collab-blobs-"));
+  const server = startSyncServer({ port: 0, secret: SECRET, database, blobFolderPath });
   runningServers.push(server);
   return server.port!;
 }
@@ -167,4 +171,51 @@ test("a device that opens a note late still sees the cursor of a device that ope
   phone.socket.send(encodeAwarenessFrame(NOTE_ID, phone.awareness, [phone.awareness.clientID]));
 
   await waitFor(() => phone.awareness.getStates().get(laptop.awareness.clientID)?.user?.name === "laptop");
+});
+
+function hashBytes(bytes: Uint8Array): string {
+  return new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+}
+
+function sendBlobRequest(port: number, hash: string, init: { method: string; secret: string; body?: Uint8Array<ArrayBuffer> }): Promise<Response> {
+  return fetch(`http://localhost:${port}/blobs/${hash}`, {
+    method: init.method,
+    headers: { Authorization: `Bearer ${init.secret}` },
+    body: init.body,
+  });
+}
+
+test("an attachment uploaded by one device downloads with the same bytes on another device", async () => {
+  const port = startServer();
+  const imageBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]);
+  const hash = hashBytes(imageBytes);
+
+  const uploadResponse = await sendBlobRequest(port, hash, { method: "PUT", secret: SECRET, body: imageBytes });
+  const downloadResponse = await sendBlobRequest(port, hash, { method: "GET", secret: SECRET });
+
+  expect(uploadResponse.status).toBe(204);
+  expect(new Uint8Array(await downloadResponse.arrayBuffer())).toEqual(imageBytes);
+});
+
+test("an attachment upload with a wrong secret is refused and stores nothing", async () => {
+  const port = startServer();
+  const imageBytes = new Uint8Array([1, 2, 3]);
+  const hash = hashBytes(imageBytes);
+
+  const uploadResponse = await sendBlobRequest(port, hash, { method: "PUT", secret: "wrong-secret", body: imageBytes });
+  const downloadResponse = await sendBlobRequest(port, hash, { method: "GET", secret: SECRET });
+
+  expect(uploadResponse.status).toBe(401);
+  expect(downloadResponse.status).toBe(404);
+});
+
+test("an attachment whose bytes do not match its hash is refused and stores nothing", async () => {
+  const port = startServer();
+  const claimedHash = hashBytes(new Uint8Array([1, 2, 3]));
+
+  const uploadResponse = await sendBlobRequest(port, claimedHash, { method: "PUT", secret: SECRET, body: new Uint8Array([9, 9, 9]) });
+  const downloadResponse = await sendBlobRequest(port, claimedHash, { method: "GET", secret: SECRET });
+
+  expect(uploadResponse.status).toBe(400);
+  expect(downloadResponse.status).toBe(404);
 });

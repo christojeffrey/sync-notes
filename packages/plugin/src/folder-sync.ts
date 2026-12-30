@@ -4,17 +4,22 @@ import { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
 import {
   FOLDER_DOC_NAME,
+  addAttachment,
   addFile,
   applyTextDiff,
+  changeAttachmentHash,
   deleteFile,
+  getAttachmentHashes,
   getFilePaths,
   getNoteText,
+  isNotePath,
   planDiskChanges,
   renameFile,
   renamePathCollisions,
 } from "@obsidian-collab/protocol";
+import { downloadBlob, hashBytes, uploadBlob } from "./blob-transfer";
 import type { CollabSettings } from "./settings";
-import { SyncConnection } from "./sync-connection";
+import { type ConnectionStatus, SyncConnection } from "./sync-connection";
 
 const DISK_ORIGIN = "disk";
 const DISK_WRITE_DELAY_MILLIS = 300;
@@ -33,10 +38,18 @@ export type FolderSyncOptions = {
   secret: string;
   onJoined: () => Promise<void>;
   onFilesChanged: () => void;
+  onStatusChange: (status: SyncStatus) => void;
 };
 
+export type SyncStatus =
+  | Exclude<ConnectionStatus, { kind: "connected" }>
+  | { kind: "syncing"; serverUrl: string; syncedNoteCount: number; noteCount: number }
+  | { kind: "transferringAttachments"; serverUrl: string; leftAttachmentCount: number }
+  | { kind: "synced"; serverUrl: string; noteCount: number; attachmentCount: number }
+  | { kind: "joinRefused" };
+
 /**
- * Keeps the notes of one vault folder equal to the folder doc and the note docs.
+ * Keeps the files of one vault folder, or of the whole vault, equal to the folder doc, the note docs and the relay's blobs.
  * Paths in the docs are relative to the shared folder, so each device can name its folder differently.
  */
 export class FolderSync {
@@ -55,28 +68,63 @@ export class FolderSync {
   private readonly diskWriteTimers = new Map<string, number>();
   private readonly vaultEventRefs: EventRef[] = [];
   private diskWork: Promise<void> = Promise.resolve();
+  /** Uploads and downloads of attachments, kept apart from diskWork so a large file does not hold back note edits. */
+  private transferWork: Promise<void> = Promise.resolve();
   private isWatchingDisk = false;
+  /** Null while this device is not connected to the relay. */
+  private connectedServerUrl: string | null = null;
+  /** The notes whose state the relay has not sent since this device connected. */
+  private readonly unsyncedFileIds = new Set<string>();
+  /** The hash of the bytes that this device last wrote or read for each attachment, so a vault event for that write uploads nothing. */
+  private readonly lastDiskHashes = new Map<string, string>();
+  /** The paths of new or changed attachments that wait for an upload, which needs a connection. */
+  private readonly unuploadedPaths = new Set<string>();
+  private readonly undownloadedFileIds = new Set<string>();
 
   constructor(private readonly options: FolderSyncOptions) {
     this.app = options.app;
     this.settings = options.settings;
     this.folderPersistence = new IndexeddbPersistence(this.localDatabaseName(FOLDER_DOC_NAME), this.folderDoc);
-    this.connection = new SyncConnection(options.settings.serverUrl, options.secret, {
+    this.connection = new SyncConnection(options.settings.serverUrls, options.secret, {
       onDocSynced: (docName) => {
         if (docName === FOLDER_DOC_NAME && !this.settings.hasJoined) {
           void this.join();
         }
+        if (this.unsyncedFileIds.delete(docName)) {
+          this.reportSyncProgress();
+        }
       },
-      onWrongSecret: () => new Notice("Collab: the server refused the secret. Check the secret in the settings."),
+      onStatusChange: (status) => {
+        if (status.kind === "connected") {
+          this.connectedServerUrl = status.serverUrl;
+          this.noteDocs.forEach((_noteDoc, fileId) => this.unsyncedFileIds.add(fileId));
+          this.reportSyncProgress();
+          // Downloads and uploads that failed while offline run again.
+          if (this.isWatchingDisk) {
+            this.syncDiskToFolderDoc();
+          }
+          this.queueTransferWork(() => this.uploadAttachments());
+          return;
+        }
+        this.connectedServerUrl = null;
+        this.unsyncedFileIds.clear();
+        this.undownloadedFileIds.clear();
+        if (status.kind === "wrongSecret") {
+          new Notice("Collab: the server refused the secret. Check the secret in the settings.");
+        }
+        options.onStatusChange(status);
+      },
     });
   }
 
   async start(): Promise<void> {
     await this.folderPersistence.whenSynced;
     const filePaths = getFilePaths(this.folderDoc);
-    const loadedNoteDocs = [...filePaths.keys()].map((fileId) => this.loadNoteDoc(fileId));
+    const noteFileIds = [...filePaths].filter(([, path]) => isNotePath(path)).map(([fileId]) => fileId);
+    const loadedNoteDocs = noteFileIds.map((fileId) => this.loadNoteDoc(fileId));
     await Promise.all(loadedNoteDocs.map((noteDoc) => noteDoc.persistence.whenSynced));
     filePaths.observe((event) => this.applyFolderDocChange(event));
+    getAttachmentHashes(this.folderDoc).observe((event) => this.applyAttachmentHashChange(event));
     this.connection.addDoc(FOLDER_DOC_NAME, this.folderDoc);
     if (this.settings.hasJoined) {
       await this.readDiskChangesMadeWhileClosed();
@@ -134,11 +182,13 @@ export class FolderSync {
   }
 
   private async join(): Promise<void> {
-    const localFiles = this.listLocalNotes();
+    const localFiles = this.listLocalFiles();
     const serverHasFiles = getFilePaths(this.folderDoc).size > 0;
     if (serverHasFiles && localFiles.length > 0) {
-      new Notice(`Collab: the server already has notes, so "${this.settings.folderPath}" must be empty or missing on this device.`, 0);
+      const sharedPlace = this.sharedFolderPrefix() === "" ? "this vault" : `"${this.settings.folderPath}"`;
+      new Notice(`Collab: the server already has files, so ${sharedPlace} must have no files on this device.`, 0);
       this.connection.disconnect();
+      this.options.onStatusChange({ kind: "joinRefused" });
       return;
     }
     if (!serverHasFiles) {
@@ -153,16 +203,26 @@ export class FolderSync {
   }
 
   private async readDiskChangesMadeWhileClosed(): Promise<void> {
-    const localFilesByPath = new Map(this.listLocalNotes().map((file) => [this.toRelativePath(file.path)!, file]));
+    const localFilesByPath = new Map(this.listLocalFiles().map((file) => [this.toRelativePath(file.path)!, file]));
+    const attachmentHashes = getAttachmentHashes(this.folderDoc);
     for (const [fileId, relativePath] of getFilePaths(this.folderDoc)) {
       const file = localFilesByPath.get(relativePath);
+      // A missing attachment may be a download that never finished, so it is downloaded again, not deleted everywhere.
       if (file === undefined) {
-        deleteFile(this.folderDoc, fileId);
+        if (isNotePath(relativePath)) {
+          deleteFile(this.folderDoc, fileId);
+        }
         continue;
       }
       localFilesByPath.delete(relativePath);
       this.diskPaths.set(fileId, relativePath);
-      await this.readNoteFromDisk(fileId, file);
+      if (isNotePath(relativePath)) {
+        await this.readNoteFromDisk(fileId, file);
+      } else {
+        // The folder doc in IndexedDB holds the hash this device had when Obsidian closed.
+        this.lastDiskHashes.set(fileId, attachmentHashes.get(fileId)!);
+        this.unuploadedPaths.add(relativePath);
+      }
     }
     for (const file of localFilesByPath.values()) {
       await this.addLocalFile(file);
@@ -195,7 +255,15 @@ export class FolderSync {
     if (!(file instanceof TFile)) {
       return;
     }
-    const fileId = this.findFileId(file.path);
+    const relativePath = this.toRelativePath(file.path);
+    if (relativePath === null) {
+      return;
+    }
+    if (!isNotePath(relativePath)) {
+      this.markAttachmentChanged(relativePath);
+      return;
+    }
+    const fileId = this.findDiskFileId(relativePath);
     if (fileId === undefined || this.openNotes.has(fileId)) {
       return;
     }
@@ -208,7 +276,7 @@ export class FolderSync {
       return;
     }
     if (file instanceof TFolder) {
-      for (const childFile of listNotesIn(file)) {
+      for (const childFile of listFilesIn(file)) {
         this.renameLocalFile(childFile, oldPath + childFile.path.slice(file.path.length));
       }
     }
@@ -223,9 +291,13 @@ export class FolderSync {
       }
       return;
     }
-    if (newRelativePath === null) {
+    const isKindChanged = newRelativePath !== null && isNotePath(newRelativePath) !== isNotePath(this.diskPaths.get(fileId)!);
+    if (newRelativePath === null || isKindChanged) {
       this.diskPaths.delete(fileId);
       deleteFile(this.folderDoc, fileId);
+      if (isKindChanged) {
+        void this.addLocalFile(file);
+      }
       return;
     }
     this.diskPaths.set(fileId, newRelativePath);
@@ -246,6 +318,10 @@ export class FolderSync {
 
   private async addLocalFile(file: TFile): Promise<void> {
     const relativePath = this.toRelativePath(file.path)!;
+    if (!isNotePath(relativePath)) {
+      this.markAttachmentChanged(relativePath);
+      return;
+    }
     const fileId = addFile(this.folderDoc, relativePath);
     this.diskPaths.set(fileId, relativePath);
     await this.readNoteFromDisk(fileId, file);
@@ -261,12 +337,14 @@ export class FolderSync {
   }
 
   private applyFolderDocChange(event: Y.YMapEvent<string>): void {
+    const filePaths = getFilePaths(this.folderDoc);
     event.changes.keys.forEach((change, fileId) => {
-      if (change.action === "add") {
+      if (change.action === "add" && isNotePath(filePaths.get(fileId)!)) {
         this.loadNoteDoc(fileId);
       }
       if (change.action === "delete") {
         this.unloadNoteDoc(fileId);
+        this.lastDiskHashes.delete(fileId);
       }
     });
     if (this.isWatchingDisk) {
@@ -289,6 +367,10 @@ export class FolderSync {
     const noteDoc: NoteDoc = { doc, persistence, awareness: null };
     this.noteDocs.set(fileId, noteDoc);
     this.connection.addDoc(fileId, doc);
+    if (this.connectedServerUrl !== null) {
+      this.unsyncedFileIds.add(fileId);
+      this.reportSyncProgress();
+    }
     return noteDoc;
   }
 
@@ -299,9 +381,117 @@ export class FolderSync {
     }
     this.noteDocs.delete(fileId);
     this.connection.removeDoc(fileId);
+    if (this.unsyncedFileIds.delete(fileId)) {
+      this.reportSyncProgress();
+    }
     noteDoc.awareness?.destroy();
     void noteDoc.persistence.clearData();
     noteDoc.doc.destroy();
+  }
+
+  private reportSyncProgress(): void {
+    if (this.connectedServerUrl === null) {
+      return;
+    }
+    const serverUrl = this.connectedServerUrl;
+    const noteCount = this.noteDocs.size;
+    if (this.unsyncedFileIds.size > 0) {
+      const syncedNoteCount = noteCount - this.unsyncedFileIds.size;
+      this.options.onStatusChange({ kind: "syncing", serverUrl, syncedNoteCount, noteCount });
+      return;
+    }
+    const leftAttachmentCount = this.unuploadedPaths.size + this.undownloadedFileIds.size;
+    if (leftAttachmentCount > 0) {
+      this.options.onStatusChange({ kind: "transferringAttachments", serverUrl, leftAttachmentCount });
+      return;
+    }
+    const attachmentCount = getAttachmentHashes(this.folderDoc).size;
+    this.options.onStatusChange({ kind: "synced", serverUrl, noteCount, attachmentCount });
+  }
+
+  private applyAttachmentHashChange(event: Y.YMapEvent<string>): void {
+    if (!this.isWatchingDisk) {
+      return;
+    }
+    const changedFileIds = [...event.changes.keys].filter(([, change]) => change.action !== "delete").map(([fileId]) => fileId);
+    this.queueTransferWork(async () => {
+      for (const fileId of changedFileIds) {
+        const relativePath = this.diskPaths.get(fileId);
+        if (relativePath !== undefined && getAttachmentHashes(this.folderDoc).get(fileId) !== this.lastDiskHashes.get(fileId)) {
+          await this.writeAttachmentToDisk(fileId, relativePath);
+        }
+      }
+    });
+  }
+
+  private markAttachmentChanged(relativePath: string): void {
+    this.unuploadedPaths.add(relativePath);
+    this.reportSyncProgress();
+    this.queueTransferWork(() => this.uploadAttachments());
+  }
+
+  private async uploadAttachments(): Promise<void> {
+    for (const relativePath of [...this.unuploadedPaths]) {
+      const serverUrl = this.connectedServerUrl;
+      if (serverUrl === null) {
+        return;
+      }
+      const file = this.app.vault.getFileByPath(this.toVaultPath(relativePath));
+      if (file !== null) {
+        try {
+          await this.uploadAttachment(serverUrl, relativePath, file);
+        } catch (error) {
+          console.error(`Collab: uploading ${relativePath} failed`, error);
+          continue;
+        }
+      }
+      this.unuploadedPaths.delete(relativePath);
+      this.reportSyncProgress();
+    }
+  }
+
+  /** Uploads before it changes the folder doc, so another device never sees a hash that the relay does not have. */
+  private async uploadAttachment(serverUrl: string, relativePath: string, file: TFile): Promise<void> {
+    const bytes = await this.app.vault.readBinary(file);
+    const hash = await hashBytes(bytes);
+    const fileId = this.findDiskFileId(relativePath);
+    if (fileId !== undefined && this.lastDiskHashes.get(fileId) === hash) {
+      return;
+    }
+    await uploadBlob(serverUrl, this.options.secret, hash, bytes);
+    if (fileId === undefined) {
+      const newFileId = addAttachment(this.folderDoc, relativePath, hash);
+      this.diskPaths.set(newFileId, relativePath);
+      this.lastDiskHashes.set(newFileId, hash);
+      return;
+    }
+    this.lastDiskHashes.set(fileId, hash);
+    changeAttachmentHash(this.folderDoc, fileId, hash);
+  }
+
+  private async writeAttachmentToDisk(fileId: string, relativePath: string): Promise<void> {
+    const serverUrl = this.connectedServerUrl;
+    const hash = getAttachmentHashes(this.folderDoc).get(fileId)!;
+    if (serverUrl === null) {
+      throw new Error(`Collab: ${relativePath} waits for a connection to download`);
+    }
+    this.undownloadedFileIds.add(fileId);
+    this.reportSyncProgress();
+    try {
+      const bytes = await downloadBlob(serverUrl, this.options.secret, hash);
+      this.lastDiskHashes.set(fileId, hash);
+      const vaultPath = this.toVaultPath(relativePath);
+      await this.createParentFolders(vaultPath);
+      const existingFile = this.app.vault.getFileByPath(vaultPath);
+      if (existingFile === null) {
+        await this.app.vault.createBinary(vaultPath, bytes);
+      } else {
+        await this.app.vault.modifyBinary(existingFile, bytes);
+      }
+    } finally {
+      this.undownloadedFileIds.delete(fileId);
+      this.reportSyncProgress();
+    }
   }
 
   private scheduleDiskWrite(fileId: string): void {
@@ -340,13 +530,17 @@ export class FolderSync {
       for (const diskChange of diskChanges) {
         if (diskChange.kind === "delete") {
           this.diskPaths.delete(diskChange.fileId);
-          await this.trashNote(diskChange.path);
+          await this.trashFile(diskChange.path);
         } else if (diskChange.kind === "rename") {
           this.diskPaths.set(diskChange.fileId, diskChange.toPath);
-          await this.moveNote(diskChange.fromPath, diskChange.toPath);
-        } else {
+          await this.moveFile(diskChange.fromPath, diskChange.toPath);
+        } else if (isNotePath(diskChange.path)) {
           this.diskPaths.set(diskChange.fileId, diskChange.path);
           await this.createNote(diskChange.fileId, diskChange.path);
+        } else {
+          this.diskPaths.set(diskChange.fileId, diskChange.path);
+          const { fileId, path } = diskChange;
+          this.queueTransferWork(() => this.createAttachment(fileId, path));
         }
       }
       if (diskChanges.length > 0) {
@@ -355,14 +549,14 @@ export class FolderSync {
     });
   }
 
-  private async trashNote(relativePath: string): Promise<void> {
+  private async trashFile(relativePath: string): Promise<void> {
     const file = this.app.vault.getFileByPath(this.toVaultPath(relativePath));
     if (file !== null) {
       await this.app.vault.trash(file, false);
     }
   }
 
-  private async moveNote(fromRelativePath: string, toRelativePath: string): Promise<void> {
+  private async moveFile(fromRelativePath: string, toRelativePath: string): Promise<void> {
     const file = this.app.vault.getFileByPath(this.toVaultPath(fromRelativePath));
     if (file === null) {
       return;
@@ -385,6 +579,16 @@ export class FolderSync {
     }
   }
 
+  /** A failed download leaves the file off the disk paths, so the next disk sync downloads it again. */
+  private async createAttachment(fileId: string, relativePath: string): Promise<void> {
+    try {
+      await this.writeAttachmentToDisk(fileId, relativePath);
+    } catch (error) {
+      this.diskPaths.delete(fileId);
+      console.error(`Collab: downloading ${relativePath} failed`, error);
+    }
+  }
+
   private async createParentFolders(vaultPath: string): Promise<void> {
     const parentPath = vaultPath.slice(0, vaultPath.lastIndexOf("/"));
     if (parentPath !== "" && this.app.vault.getFolderByPath(parentPath) === null) {
@@ -396,9 +600,12 @@ export class FolderSync {
     this.diskWork = this.diskWork.then(work).catch((error: unknown) => console.error("Collab: a disk change failed", error));
   }
 
-  private listLocalNotes(): TFile[] {
-    const folder = this.app.vault.getFolderByPath(this.settings.folderPath);
-    return folder === null ? [] : listNotesIn(folder);
+  private queueTransferWork(work: () => Promise<void>): void {
+    this.transferWork = this.transferWork.then(work).catch((error: unknown) => console.error("Collab: an attachment transfer failed", error));
+  }
+
+  private listLocalFiles(): TFile[] {
+    return this.app.vault.getFiles().filter((file) => this.toRelativePath(file.path) !== null);
   }
 
   private findDiskFileId(relativePath: string): string | undefined {
@@ -410,17 +617,28 @@ export class FolderSync {
     return undefined;
   }
 
-  /** Returns null for a path outside the shared folder and for a file that is not a note. */
+  /** Returns null for a path outside the shared folder and for a path in a dot folder. */
   private toRelativePath(vaultPath: string): string | null {
-    const folderPrefix = `${normalizePath(this.settings.folderPath)}/`;
-    if (!vaultPath.startsWith(folderPrefix) || !vaultPath.endsWith(".md")) {
+    const folderPrefix = this.sharedFolderPrefix();
+    if (!vaultPath.startsWith(folderPrefix)) {
       return null;
     }
-    return vaultPath.slice(folderPrefix.length);
+    const relativePath = vaultPath.slice(folderPrefix.length);
+    // .obsidian holds the settings of this device, and .trash holds the notes that the plugin trashed.
+    if (relativePath.split("/").some((pathPart) => pathPart.startsWith("."))) {
+      return null;
+    }
+    return relativePath;
   }
 
   private toVaultPath(relativePath: string): string {
-    return `${normalizePath(this.settings.folderPath)}/${relativePath}`;
+    return `${this.sharedFolderPrefix()}${relativePath}`;
+  }
+
+  /** The shared folder's vault path with a trailing slash, or "" when the whole vault is shared. */
+  private sharedFolderPrefix(): string {
+    const folderPath = normalizePath(this.settings.folderPath);
+    return folderPath === "" || folderPath === "/" ? "" : `${folderPath}/`;
   }
 
   // IndexedDB is shared by all vaults of this Obsidian install, so the name holds the vault id.
@@ -429,12 +647,12 @@ export class FolderSync {
   }
 }
 
-function listNotesIn(folder: TFolder): TFile[] {
+function listFilesIn(folder: TFolder): TFile[] {
   return folder.children.flatMap((child) => {
     if (child instanceof TFolder) {
-      return listNotesIn(child);
+      return listFilesIn(child);
     }
-    return child instanceof TFile && child.extension === "md" ? [child] : [];
+    return child instanceof TFile ? [child] : [];
   });
 }
 

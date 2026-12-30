@@ -9,9 +9,9 @@ if (secret === undefined || secret === "") {
 }
 const port = Number(process.env.PORT ?? 8787);
 
-mkdirSync("data", { recursive: true });
+mkdirSync("data/blobs", { recursive: true });
 const database = new Database("data/sync.sqlite", { create: true });
 database.run("PRAGMA journal_mode = WAL");
 
-const server = startSyncServer({ port, secret, database });
+const server = startSyncServer({ port, secret, database, blobFolderPath: "data/blobs" });
 console.log(`Sync server listens on ws://localhost:${server.port}`);
