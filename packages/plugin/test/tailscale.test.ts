@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import type { App, PluginManifest } from "obsidian";
-import { CollabPlugin, findRelayUrls, makeDevice, relayTrust, shareFiles, startSync, useTestRelay, waitForDevice, waitUntil } from "./devices";
+import { SyncNotesPlugin, findRelayUrls, makeDevice, relayTrust, shareFiles, startSync, useTestRelay, waitForDevice, waitUntil } from "./devices";
 import { Notice } from "./fake-obsidian";
 
 useTestRelay();
@@ -8,20 +8,20 @@ useTestRelay();
 const OWN_USER = 1;
 const files = { "Plan.md": "The plan", "photo.png": "pixels" };
 
-function makePlugin(): { plugin: InstanceType<typeof CollabPlugin>; openedTabs: string[] } {
+function makePlugin(): { plugin: InstanceType<typeof SyncNotesPlugin>; openedTabs: string[] } {
   const openedTabs: string[] = [];
   const app = {
     setting: { open: () => {}, openTabById: (tabId: string) => openedTabs.push(tabId) },
     workspace: { on: () => ({}), onLayoutReady: () => {} },
   } as unknown as App;
-  const plugin = new CollabPlugin(app, { id: "collab" } as PluginManifest);
+  const plugin = new SyncNotesPlugin(app, { id: "sync-notes" } as PluginManifest);
   plugin.loadData = async () => null;
   return { plugin, openedTabs };
 }
 
-function openSetupLink(plugin: InstanceType<typeof CollabPlugin>, relay: string): void {
+function openSetupLink(plugin: InstanceType<typeof SyncNotesPlugin>, relay: string): void {
   const { protocolHandlers } = plugin as unknown as { protocolHandlers: Map<string, (parameters: { relay: string }) => void> };
-  protocolHandlers.get("collab-setup")!({ relay });
+  protocolHandlers.get("sync-notes-setup")!({ relay });
 }
 
 test("a device that the relay trusts gets notes and attachments without a secret", async () => {
@@ -53,7 +53,7 @@ test("only an online device of the same account that answers as a relay is found
   const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (url: string) => {
     const { hostname } = new URL(url);
     askedHosts.push(hostname);
-    return hostname.startsWith("printer") ? new Response("hello") : new Response("collab relay");
+    return hostname.startsWith("printer") ? new Response("hello") : new Response("sync-notes relay");
   }) as unknown as typeof fetch);
   const makeTailscaleDevice = (name: string, UserID = OWN_USER, Online = true) => ({ DNSName: `${name}.example.ts.net.`, UserID, Online });
 
@@ -81,7 +81,7 @@ test("a setup link fills in the relay and opens the settings, but does not conne
   openSetupLink(plugin, "ws://pi.example.ts.net:8787");
 
   expect(plugin.settings.serverUrls).toEqual(["ws://pi.example.ts.net:8787"]);
-  expect(openedTabs).toEqual(["collab"]);
+  expect(openedTabs).toEqual(["sync-notes"]);
   expect(isSaved).toBe(false);
 });
 

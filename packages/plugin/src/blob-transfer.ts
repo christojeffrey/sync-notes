@@ -19,7 +19,7 @@ export async function uploadBlob(serverUrl: string, secret: string, hash: string
 export async function downloadBlob(serverUrl: string, secret: string, hash: string): Promise<ArrayBuffer> {
   const response = await requestUrl({ url: toBlobUrl(serverUrl, hash), headers: { Authorization: `Bearer ${secret}` } });
   if ((await hashBytes(response.arrayBuffer)) !== hash) {
-    throw new Error(`Collab: the relay sent other bytes than the attachment ${hash}`);
+    throw new Error(`Sync Notes: the relay sent other bytes than the attachment ${hash}`);
   }
   return response.arrayBuffer;
 }

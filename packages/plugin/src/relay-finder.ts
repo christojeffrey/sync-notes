@@ -48,10 +48,10 @@ async function readTailscaleStatus(): Promise<TailscaleStatus> {
     try {
       return JSON.parse(await runProgram(program)) as TailscaleStatus;
     } catch (error) {
-      console.debug(`Collab: ${program} did not give the Tailscale status`, error);
+      console.debug(`Sync Notes: ${program} did not give the Tailscale status`, error);
     }
   }
-  throw new Error("Collab: Tailscale does not run on this computer");
+  throw new Error("Sync Notes: Tailscale does not run on this computer");
 }
 
 async function runProgram(program: string): Promise<string> {

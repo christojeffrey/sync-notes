@@ -1,10 +1,10 @@
 import { test } from "bun:test";
 import type { App, PluginManifest } from "obsidian";
-import { CollabPlugin, type Device, makeDevice, SECRET, shareFiles, useTestRelay, waitForAll, waitUntil } from "./devices";
+import { SyncNotesPlugin, type Device, makeDevice, SECRET, shareFiles, useTestRelay, waitForAll, waitUntil } from "./devices";
 
 useTestRelay();
 
-const manifest: PluginManifest = { id: "collab", name: "Collab", version: "0", minAppVersion: "0", author: "", description: "" };
+const manifest: PluginManifest = { id: "sync-notes", name: "Sync Notes", version: "0", minAppVersion: "0", author: "", description: "" };
 
 function makeApp({ vault }: Device): App {
   return {
@@ -15,8 +15,8 @@ function makeApp({ vault }: Device): App {
   } as unknown as App;
 }
 
-async function loadPlugin(device: Device, app: App): Promise<InstanceType<typeof CollabPlugin>> {
-  const plugin = new CollabPlugin(app, manifest);
+async function loadPlugin(device: Device, app: App): Promise<InstanceType<typeof SyncNotesPlugin>> {
+  const plugin = new SyncNotesPlugin(app, manifest);
   plugin.loadData = async () => device.settings;
   await plugin.onload();
   return plugin;
@@ -42,5 +42,5 @@ test("a plugin that is updated while it writes a note finishes the write before 
 
   await waitForAll([laptop, phone], notes);
   newPlugin.onunload();
-  await window.collabStop;
+  await window.syncNotesStop;
 });

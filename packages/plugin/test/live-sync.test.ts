@@ -223,7 +223,7 @@ test("a path of a faulty client that leads out of the shared folder is not writt
   const laptop = await shareFiles({ "Plan.md": "Plan" });
   const phone = makeDevice();
   addRelayPath("../Outside.md");
-  addRelayPath(".obsidian/plugins/collab/main.js");
+  addRelayPath(".obsidian/plugins/sync-notes/main.js");
 
   startSync(phone);
 

@@ -1,10 +1,10 @@
 # Sync details
 
-This page has the rarer cases of Obsidian Collab. The [README](../README.md) has the setup and the common cases.
+This page has the rarer cases of Sync Notes. The [README](../README.md) has the setup and the common cases.
 
 ## Connect without Tailscale
 
-Enter the relay's address, such as `ws://pi.local:8787`, and the secret in the Collab settings. Anyone who has the secret can read and change all notes.
+Enter the relay's address, such as `ws://pi.local:8787`, and the secret in the Sync Notes settings. Anyone who has the secret can read and change all notes.
 
 Outside your home network, use a `wss://` address, because the plugin sends the secret as soon as it connects. On a VPS, put Caddy or nginx in front of the relay for TLS.
 
@@ -25,19 +25,19 @@ When the relay's log says that a doc cannot be loaded, repair the database:
 
 ## Share one folder
 
-Collab syncs the whole vault. To sync one folder, enter it under "Shared folder" in the settings before you connect.
+Sync Notes syncs the whole vault. To sync one folder, enter it under "Shared folder" in the settings before you connect.
 
 ## Conflicts and special files
 
-- When two devices edit one note, Collab merges both edits. When both change one image, Collab keeps both, one as `name (conflict).png`.
+- When two devices edit one note, Sync Notes merges both edits. When both change one image, Sync Notes keeps both, one as `name (conflict).png`.
 - When one device edits a note and another deletes it, the edited note stays.
 - When a program changes a file at the place where another device types at that moment, your file stays as `name (conflict).md`.
 - When you create a file at the path of another synced file, your file becomes `name (conflict)`, and both stay.
 - When another device empties a note, this device keeps the old text in `.trash`.
-- When 2 or more files became empty while Obsidian was closed, Collab restores their content. One empty note counts as your edit.
-- When all files of the shared folder are gone (3 or more), Collab restores them and sends no deletes.
+- When 2 or more files became empty while Obsidian was closed, Sync Notes restores their content. One empty note counts as your edit.
+- When all files of the shared folder are gone (3 or more), Sync Notes restores them and sends no deletes.
 - When a file never fully arrived on a device, its absence does not count as a delete.
-- When a device cannot write a file, the other files still sync. For example, Android refuses `?` in a name. The status shows how many files failed, and Collab tries them again at the next connection.
+- When a device cannot write a file, the other files still sync. For example, Android refuses `?` in a name. The status shows how many files failed, and Sync Notes tries them again at the next connection.
 - A note larger than 16 MB, with its edit history, does not sync. Empty folders and folders that start with a dot do not sync either.
 
 ## Receive only

@@ -1,6 +1,6 @@
-# Obsidian Collab
+# Sync Notes
 
-Obsidian Collab is a plugin that syncs your Obsidian notes between your devices. The notes go through a relay, a small server that runs on a computer of yours that is always on.
+Sync Notes is a plugin that syncs your Obsidian notes between your devices. The notes go through a relay, a small server that runs on a computer of yours that is always on.
 
 You can edit on every device, also offline. A deleted note stays in the `.trash` folder of your other devices.
 
@@ -21,9 +21,9 @@ Every device in your Tailscale account can read and change the notes. The secret
 ## Connect a device
 
 1. Run `bun run build:plugin`. It builds the plugin in `packages/plugin`.
-2. Create the folder `.obsidian/plugins/collab/` in your vault. Copy `main.js` and `manifest.json` from the plugin package into it.
-3. Turn on Tailscale, and enable Collab in Obsidian under Community plugins.
-4. On a computer, open the Collab settings. The plugin finds the relay by itself. On a phone, open the address that the relay prints when it starts, and tap "Set up in Obsidian".
+2. Create the folder `.obsidian/plugins/sync-notes/` in your vault. Copy `main.js` and `manifest.json` from the plugin package into it.
+3. Turn on Tailscale, and enable Sync Notes in Obsidian under Community plugins.
+4. On a computer, open the Sync Notes settings. The plugin finds the relay by itself. On a phone, open the address that the relay prints when it starts, and tap "Set up in Obsidian".
 5. Click Connect. Start with the device that has your notes, and use an empty vault on each other device.
 
 ## More

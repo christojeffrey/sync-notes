@@ -14,11 +14,11 @@ for (const devVault of devVaults) {
     console.log(`${vaultPath} exists, so it stays as it is.`);
     continue;
   }
-  const installedPluginPath = join(vaultPath, ".obsidian/plugins/collab");
+  const installedPluginPath = join(vaultPath, ".obsidian/plugins/sync-notes");
   mkdirSync(installedPluginPath, { recursive: true });
   symlinkSync(join(pluginPath, "main.js"), join(installedPluginPath, "main.js"));
   symlinkSync(join(pluginPath, "manifest.json"), join(installedPluginPath, "manifest.json"));
-  writeFileSync(join(vaultPath, ".obsidian/community-plugins.json"), JSON.stringify(["collab"]));
+  writeFileSync(join(vaultPath, ".obsidian/community-plugins.json"), JSON.stringify(["sync-notes"]));
   const pluginSettings = { serverUrls: ["ws://localhost:8787"], deviceName: devVault.deviceName, folderPath: "Shared", hasJoined: false };
   writeFileSync(join(installedPluginPath, "data.json"), JSON.stringify(pluginSettings, null, 2));
   if (devVault.welcomeNote !== null) {

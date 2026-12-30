@@ -203,7 +203,7 @@ export class SyncConnection {
       this.sendUpdate(frame.docName, reply);
     }
     if (error !== null) {
-      console.error(`Collab: the relay sent a damaged update for ${frame.docName}`, error);
+      console.error(`Sync Notes: the relay sent a damaged update for ${frame.docName}`, error);
       return;
     }
     if (isSyncStep2) {
@@ -245,7 +245,7 @@ export class SyncConnection {
     }
     if (frame.length > MAX_FRAME_BYTES) {
       // The relay would close the connection, and each reconnect would send the same frame again.
-      console.error("Collab: a note is larger than the 16 MB that the relay accepts, so its last changes do not sync");
+      console.error("Sync Notes: a note is larger than the 16 MB that the relay accepts, so its last changes do not sync");
       return false;
     }
     this.socket.send(frame);

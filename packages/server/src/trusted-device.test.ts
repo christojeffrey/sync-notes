@@ -80,6 +80,6 @@ test("only a trusted device finds the relay and gets the setup link", async () =
   const refusedCheck = await fetch(`http://${startRelay(false)}/relay`);
 
   expect(await relayCheck.text()).toBe(RELAY_ANSWER);
-  expect(await setupPage.text()).toContain('href="obsidian://collab-setup?relay=ws%3A%2F%2Fpi.example.ts.net%3A8787"');
+  expect(await setupPage.text()).toContain('href="obsidian://sync-notes-setup?relay=ws%3A%2F%2Fpi.example.ts.net%3A8787"');
   expect(refusedCheck.status).toBe(403);
 });

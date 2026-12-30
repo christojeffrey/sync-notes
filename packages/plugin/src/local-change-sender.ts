@@ -180,7 +180,7 @@ export class LocalChangeSender {
     if (!areEmptyFilesDamaged(emptiedFiles.length)) {
       return;
     }
-    new Notice(`Collab: ${emptiedFiles.length} files were empty on this device, so Collab restores their content.`, 0);
+    new Notice(`Sync Notes: ${emptiedFiles.length} files were empty on this device, so Sync Notes restores their content.`, 0);
     for (const [fileId, emptiedFile] of emptiedFiles) {
       await this.localFileRecords.saveFile(fileId, emptiedFile);
     }
@@ -205,7 +205,7 @@ export class LocalChangeSender {
     if (missingFiles.size === 0 || !isFolderLost) {
       return [...missingFiles.keys()];
     }
-    new Notice(`Collab: all ${missingFiles.size} shared files were missing from this device, so Collab restores them and deletes nothing.`, 0);
+    new Notice(`Sync Notes: all ${missingFiles.size} shared files were missing from this device, so Sync Notes restores them and deletes nothing.`, 0);
     for (const fileId of missingFiles.keys()) {
       await this.localFileRecords.removeFile(fileId);
     }

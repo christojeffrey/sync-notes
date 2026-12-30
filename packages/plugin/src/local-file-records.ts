@@ -165,7 +165,7 @@ export class LocalFileRecords {
     return new Promise((resolve, reject) => {
       const transaction = this.database!.transaction(storeNames, "readwrite");
       transaction.oncomplete = () => resolve();
-      transaction.onabort = () => reject(transaction.error ?? new Error("Collab: IndexedDB stopped a change"));
+      transaction.onabort = () => reject(transaction.error ?? new Error("Sync Notes: IndexedDB stopped a change"));
       makeRequests(transaction);
     });
   }

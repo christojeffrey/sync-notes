@@ -13,7 +13,7 @@ import { LocalChangeSender } from "./local-change-sender";
 import { LocalFileRecords } from "./local-file-records";
 import { LocalFileWriter } from "./local-file-writer";
 import { LocalFolder, listFilesIn } from "./local-folder";
-import type { CollabSettings } from "./settings";
+import type { SyncNotesSettings } from "./settings";
 import { type ConnectionStatus, SyncConnection } from "./sync-connection";
 import { SyncedDocs } from "./synced-docs";
 import { QueueStoppedError, WorkQueue } from "./work-queue";
@@ -25,7 +25,7 @@ const CURSOR_COLORS = ["#e5484d", "#30a46c", "#0090ff", "#f76b15", "#8e4ec6", "#
 
 export type FolderSyncOptions = {
   app: App;
-  settings: CollabSettings;
+  settings: SyncNotesSettings;
   secret: string;
   onFilesChanged: () => void;
   onStatusChange: (status: SyncStatus) => void;
@@ -45,7 +45,7 @@ export type SyncStatus =
  */
 export class FolderSync {
   private readonly app: App;
-  private readonly settings: CollabSettings;
+  private readonly settings: SyncNotesSettings;
   private readonly connection: SyncConnection;
   private readonly syncedDocs: SyncedDocs;
   private readonly localFolder: LocalFolder;
@@ -189,7 +189,7 @@ export class FolderSync {
     if (serverHasFiles && this.localFolder.listPaths().length > 0) {
       const sharedPlace = this.settings.folderPath === "" ? "this vault" : `"${this.settings.folderPath}"`;
       new Notice(
-        `Collab: the server already has files, so ${sharedPlace} must have no files on this device. Move its files to another place first: the server may not have all of them.`,
+        `Sync Notes: the server already has files, so ${sharedPlace} must have no files on this device. Move its files to another place first: the server may not have all of them.`,
         0,
       );
       this.connection.disconnect();
@@ -336,7 +336,7 @@ export class FolderSync {
     window.clearTimeout(this.deleteTimer);
     this.undownloadedFileIds.clear();
     if (status.kind === "wrongSecret") {
-      new Notice("Collab: the server refused the secret. Check the secret in the settings.");
+      new Notice("Sync Notes: the server refused the secret. Check the secret in the settings.");
     }
     this.options.onStatusChange(status);
   }
@@ -501,7 +501,7 @@ export class FolderSync {
 
   private markFileFailed(failedFile: string, error: unknown): void {
     const path = this.syncedDocs.findPath(failedFile) ?? failedFile;
-    console.error(`Collab: ${path === "" ? "a sync step" : path} failed`, error);
+    console.error(`Sync Notes: ${path === "" ? "a sync step" : path} failed`, error);
     this.failedFiles.add(failedFile);
     this.reportSyncProgress();
   }
@@ -532,6 +532,7 @@ export class FolderSync {
   }
 
   // IndexedDB is shared by all vaults of this Obsidian install, so the name holds the vault id.
+  // The prefix is the old name of the plugin. A new prefix would make every device lose its sync state.
   private toLocalDatabaseName(name: string): string {
     return `collab/${this.app.appId}/${name}`;
   }

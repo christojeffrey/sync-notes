@@ -1,6 +1,6 @@
 {
-  "id": "collab",
-  "name": "Collab",
+  "id": "sync-notes",
+  "name": "Sync Notes",
   "version": "0.1.0",
   "minAppVersion": "1.11.4",
   "description": "Live sync of one vault folder between your devices through your own relay server.",

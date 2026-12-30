@@ -1,4 +1,4 @@
-# Collab headless
+# Headless client
 
 Keeps a folder on a computer without Obsidian in sync with the relay, as the plugin does inside Obsidian. It syncs when a file or a note changes, and scans the whole folder every 5 minutes.
 
