@@ -1,6 +1,6 @@
 import { test } from "bun:test";
 import type { App, PluginManifest } from "obsidian";
-import { SyncNotesPlugin, type Device, makeDevice, SECRET, shareFiles, useTestRelay, waitForAll, waitUntil } from "./devices";
+import { SyncNotesPlugin, type Device, makeDevice, PASSWORD, shareFiles, useTestRelay, waitForAll, waitUntil } from "./devices";
 
 useTestRelay();
 
@@ -10,7 +10,7 @@ function makeApp({ vault }: Device): App {
   return {
     ...vault.app,
     vault,
-    secretStorage: { getSecret: () => SECRET },
+    secretStorage: { getSecret: () => PASSWORD },
     workspace: { on: () => ({}), onLayoutReady: (startSync: () => void) => startSync(), getLeavesOfType: () => [] },
   } as unknown as App;
 }

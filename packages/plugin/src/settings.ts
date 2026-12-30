@@ -1,27 +1,38 @@
-import { type App, Platform, PluginSettingTab, Setting, type TextComponent } from "obsidian";
+import { type App, Platform, PluginSettingTab, Setting } from "obsidian";
+import { AddAddressForm } from "./add-address-form";
+import { AddressList } from "./address-list";
 import type SyncNotesPlugin from "./main";
-import { findRelayUrls } from "./relay-finder";
 
 export type SyncNotesSettings = {
+  /** Tried in this order. */
   serverUrls: string[];
+  /** The public key of the relay that has the notes, or null before the first address. */
+  serverKey: string | null;
+  /** Devices with the same vault name sync the same notes. */
+  vaultName: string;
   deviceName: string;
   folderPath: string;
-  /** Set by the versions that did not keep file records yet. It lets a device that synced with them go on without a new join. */
-  hasJoined: boolean;
   isReceiveOnly: boolean;
 };
 
 export const DEFAULT_SETTINGS: SyncNotesSettings = {
   serverUrls: [],
+  serverKey: null,
+  vaultName: "",
   deviceName: "",
   folderPath: "",
-  hasJoined: false,
   isReceiveOnly: false,
 };
 
-export const SECRET_ID = "sync-notes-secret";
+export const PASSWORD_ID = "sync-notes-password";
 
 export class SyncNotesSettingTab extends PluginSettingTab {
+  private statusSetting: Setting | null = null;
+  private addressList: AddressList | null = null;
+  private addressEl: HTMLElement | null = null;
+  /** Null while the person adds no address. */
+  addAddressForm: AddAddressForm | null = null;
+
   constructor(
     app: App,
     private readonly plugin: SyncNotesPlugin,
@@ -30,102 +41,119 @@ export class SyncNotesSettingTab extends PluginSettingTab {
   }
 
   display(): void {
-    const { containerEl } = this;
+    const { containerEl, plugin } = this;
+    const { settings } = plugin;
     containerEl.empty();
-    const settings = this.plugin.settings;
 
-    const statusSetting = new Setting(containerEl).setName("Status").setDesc(this.plugin.statusText);
-    this.plugin.onStatusTextChange = () => statusSetting.setDesc(this.plugin.statusText);
+    this.statusSetting = new Setting(containerEl).setHeading();
 
-    this.showRelaySetting(containerEl);
-
-    new Setting(containerEl)
-      .setName("Secret")
-      .setDesc("Leave it empty when you use Tailscale. Otherwise enter the SYNC_SECRET of the relay.")
-      .addText((text) => {
-        text.inputEl.type = "password";
-        text
-          .setValue(this.app.secretStorage.getSecret(SECRET_ID) ?? "")
-          .onChange((value) => this.app.secretStorage.setSecret(SECRET_ID, value));
-      });
-
-    new Setting(containerEl)
-      .setName("Device name")
-      .setDesc("The label on your cursor in the other devices.")
-      .addText((text) => text.setValue(settings.deviceName).onChange((value) => (settings.deviceName = value.trim())));
-
-    new Setting(containerEl)
-      .setName("Shared folder")
-      .setDesc("The vault folder to sync. Leave it empty to sync the whole vault. On a second device, this folder or vault must have no notes.")
-      .addText((text) => text.setValue(settings.folderPath).onChange((value) => (settings.folderPath = value.trim())));
-
-    new Setting(containerEl)
-      .setName("Receive only")
-      .setDesc(
-        "For a device that you only read on. It gets every change of the other devices and never sends a change, a rename, a delete or a file. A file that you change here stays as it is on this device.",
-      )
-      .addToggle((toggle) => toggle.setValue(settings.isReceiveOnly).onChange((value) => (settings.isReceiveOnly = value)));
-
-    new Setting(containerEl)
-      .setName("Connect")
-      .setDesc("Saves these settings and starts the sync again.")
-      .addButton((button) => button.setButtonText("Connect").setCta().onClick(() => this.plugin.saveSettingsAndRestartSync()));
-  }
-
-  private showRelaySetting(containerEl: HTMLElement): void {
-    const { settings } = this.plugin;
-    const relaySetting = new Setting(containerEl).setName("Relay address").setDesc("The address of your relay, or several, separated by commas.");
-    relaySetting.addText((text) => {
-      text.setValue(settings.serverUrls.join(", ")).onChange((value) => (settings.serverUrls = parseServerUrls(value)));
-      if (Platform.isDesktopApp) {
-        relaySetting.addButton((button) => button.setButtonText("Find").onClick(() => this.findRelay(relaySetting, text)));
-      }
-      if (settings.serverUrls.length > 0) {
-        return;
-      }
-      if (Platform.isDesktopApp) {
-        void this.findRelay(relaySetting, text);
-      } else {
-        relaySetting.setDesc("With Tailscale on, open the setup page of your relay in this device's browser. It fills in the address.");
-      }
+    this.addTextSetting(containerEl, "Vault name", "Use the same name on every device.", settings.vaultName, async (vaultName) => {
+      settings.vaultName = vaultName === "" ? this.app.vault.getName() : vaultName;
+      return settings.vaultName;
     });
-  }
 
-  private async findRelay(relaySetting: Setting, addressText: TextComponent): Promise<void> {
-    const { settings } = this.plugin;
-    const serverUrlsBefore = settings.serverUrls;
-    relaySetting.setDesc("Looking for your relay on Tailscale…");
-    const relayUrls = await findRelayUrls().catch(() => null);
-    if (relayUrls === null) {
-      relaySetting.setDesc("Tailscale does not run on this computer. Turn it on and click Find, or enter the address.");
-      return;
-    }
-    const [relayUrl] = relayUrls;
-    if (relayUrl === undefined) {
-      relaySetting.setDesc("No relay found on your Tailscale devices. Check that it runs and click Find, or enter the address.");
-      return;
-    }
-    const relayNames = relayUrls.map((foundUrl) => new URL(foundUrl).hostname).join(", ");
-    if (relayUrls.length > 1) {
-      relaySetting.setDesc(`Found relays on ${relayNames}. Enter the address of one, such as ${relayUrl}.`);
-      return;
-    }
-    relaySetting.setDesc(`Found your relay on ${relayNames}. Click Connect to start.`);
-    const isAddressTyped = settings.serverUrls !== serverUrlsBefore;
-    if (!isAddressTyped) {
-      settings.serverUrls = [relayUrl];
-      addressText.setValue(relayUrl);
-    }
+    new Setting(containerEl).setName("Server addresses").setDesc("Uses the first one that works.").setHeading();
+    this.addressList = new AddressList(containerEl.createDiv(), plugin);
+    this.addressEl = containerEl.createDiv();
+    this.showAddAddress();
+
+    this.showMoreOptions(containerEl);
+    this.showStatus();
+    plugin.onStatusChange = () => this.showStatus();
   }
 
   hide(): void {
-    this.plugin.onStatusTextChange = () => {};
+    this.plugin.onStatusChange = () => {};
+    this.addAddressForm = null;
+    this.addressEl = null;
+  }
+
+  /** Only fills in the address: the person reads it and clicks Add, because any website can open a setup link. */
+  openAddAddressForm(address: string): void {
+    this.addAddressForm = new AddAddressForm(this.plugin, address, () => this.closeAddAddressForm());
+    if (this.addressEl !== null) {
+      this.showAddAddress();
+    }
+  }
+
+  private closeAddAddressForm(): void {
+    this.addAddressForm = null;
+    this.showAddAddress();
+    this.showStatus();
+  }
+
+  private showAddAddress(): void {
+    const addressEl = this.addressEl!;
+    addressEl.empty();
+    if (this.addAddressForm !== null) {
+      this.addAddressForm.show(addressEl);
+      return;
+    }
+    new Setting(addressEl).addButton((button) =>
+      button.setButtonText("Add address").onClick(() => this.openAddAddressForm("")),
+    );
+  }
+
+  private showMoreOptions(containerEl: HTMLElement): void {
+    const { settings } = this.plugin;
+    const optionsEl = containerEl.createEl("details");
+    optionsEl.createEl("summary", { text: "More options" });
+
+    this.addTextSetting(optionsEl, "Device name", "The label on your cursor on other devices.", settings.deviceName, async (deviceName) => {
+      settings.deviceName = deviceName === "" ? await readDeviceName() : deviceName;
+      return settings.deviceName;
+    });
+    this.addTextSetting(optionsEl, "Folder to sync", "Leave it empty to sync the whole vault.", settings.folderPath, async (folderPath) => {
+      settings.folderPath = folderPath;
+      return settings.folderPath;
+    });
+    new Setting(optionsEl)
+      .setName("Download only")
+      .setDesc("Gets every change from the other devices and sends none.")
+      .addToggle((toggle) =>
+        toggle.setValue(settings.isReceiveOnly).onChange(async (value) => {
+          settings.isReceiveOnly = value;
+          await this.plugin.saveSettingsAndRestartSync();
+        }),
+      );
+  }
+
+  /** Saves when the person leaves the field, because half a vault name is the name of another vault. `changeSetting` returns the saved text. */
+  private addTextSetting(
+    parentEl: HTMLElement,
+    name: string,
+    description: string,
+    value: string,
+    changeSetting: (text: string) => Promise<string>,
+  ): void {
+    new Setting(parentEl)
+      .setName(name)
+      .setDesc(description)
+      .addText((text) => {
+        text.setValue(value);
+        text.inputEl.addEventListener("change", async () => {
+          text.setValue(await changeSetting(text.getValue().trim()));
+          await this.plugin.saveSettingsAndRestartSync();
+        });
+      });
+  }
+
+  private showStatus(): void {
+    const { title, detail, connectedServerUrl, canRetry } = this.plugin.statusText;
+    const statusSetting = this.statusSetting!;
+    statusSetting.clear();
+    statusSetting.setName(title).setDesc(detail);
+    if (canRetry) {
+      statusSetting.addButton((button) => button.setButtonText("Try again").onClick(() => this.plugin.saveSettingsAndRestartSync()));
+    }
+    this.addressList!.show(connectedServerUrl);
   }
 }
 
-function parseServerUrls(value: string): string[] {
-  return value
-    .split(",")
-    .map((serverUrl) => serverUrl.trim())
-    .filter((serverUrl) => serverUrl !== "");
+export async function readDeviceName(): Promise<string> {
+  if (Platform.isDesktopApp) {
+    const { hostname } = await import("os");
+    return hostname();
+  }
+  return Platform.isTablet ? "Tablet" : "Phone";
 }

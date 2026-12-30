@@ -5,29 +5,34 @@ export async function hashBytes(bytes: ArrayBuffer): Promise<string> {
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-// requestUrl, unlike fetch, is not blocked by CORS, and it throws on a status of 400 or more.
-export async function uploadBlob(serverUrl: string, secret: string, hash: string, bytes: ArrayBuffer): Promise<void> {
-  await requestUrl({
-    url: toBlobUrl(serverUrl, hash),
-    method: "PUT",
-    headers: { Authorization: `Bearer ${secret}` },
-    contentType: "application/octet-stream",
-    body: bytes,
-  });
-}
+/** Sends and gets the bytes of attachments over HTTP, on the host and port of the relay's WebSocket. */
+export class BlobTransfer {
+  private serverUrl = "";
+  private blobToken = "";
 
-export async function downloadBlob(serverUrl: string, secret: string, hash: string): Promise<ArrayBuffer> {
-  const response = await requestUrl({ url: toBlobUrl(serverUrl, hash), headers: { Authorization: `Bearer ${secret}` } });
-  if ((await hashBytes(response.arrayBuffer)) !== hash) {
-    throw new Error(`Sync Notes: the relay sent other bytes than the attachment ${hash}`);
+  /** A request that is waiting when the connection changes uses the new connection. */
+  useServer(serverUrl: string, blobToken: string): void {
+    this.serverUrl = serverUrl;
+    this.blobToken = blobToken;
   }
-  return response.arrayBuffer;
-}
 
-/** The relay serves blobs over HTTP on the host and port of its WebSocket. */
-function toBlobUrl(serverUrl: string, hash: string): string {
-  const blobUrl = new URL(serverUrl);
-  blobUrl.protocol = blobUrl.protocol === "wss:" ? "https:" : "http:";
-  blobUrl.pathname = `/blobs/${hash}`;
-  return blobUrl.toString();
+  // requestUrl, unlike fetch, is not blocked by CORS, and it throws on a status of 400 or more.
+  async uploadBlob(hash: string, bytes: ArrayBuffer): Promise<void> {
+    await requestUrl({ ...this.makeRequest(hash), method: "PUT", contentType: "application/octet-stream", body: bytes });
+  }
+
+  async downloadBlob(hash: string): Promise<ArrayBuffer> {
+    const response = await requestUrl(this.makeRequest(hash));
+    if ((await hashBytes(response.arrayBuffer)) !== hash) {
+      throw new Error(`Sync Notes: the server sent other bytes than the attachment ${hash}`);
+    }
+    return response.arrayBuffer;
+  }
+
+  private makeRequest(hash: string): { url: string; headers: Record<string, string> } {
+    const blobUrl = new URL(this.serverUrl);
+    blobUrl.protocol = blobUrl.protocol === "wss:" ? "https:" : "http:";
+    blobUrl.pathname = `/blobs/${hash}`;
+    return { url: blobUrl.toString(), headers: { Authorization: `Bearer ${this.blobToken}` } };
+  }
 }

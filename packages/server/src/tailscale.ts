@@ -46,7 +46,7 @@ export class TailscaleAccount {
       const isTagged = (whois.Node.Tags ?? []).length > 0;
       return !isThisComputer && !isTagged && whois.Node.User === status.Self.UserID;
     } catch (error) {
-      console.error(`Tailscale did not say who uses ${ipAddress}, so that device needs the secret.`, error);
+      console.error(`Tailscale did not say who uses ${ipAddress}, so that device needs the password.`, error);
       this.answersByIpAddress.delete(ipAddress);
       return false;
     }

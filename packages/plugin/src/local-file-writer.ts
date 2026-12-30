@@ -1,5 +1,5 @@
 import { type DiskChange, isNotePath } from "@obsidian-collab/protocol";
-import { downloadBlob } from "./blob-transfer";
+import type { BlobTransfer } from "./blob-transfer";
 import type { LocalChangeSender } from "./local-change-sender";
 import type { LocalFile, LocalFileRecords } from "./local-file-records";
 import { LocalFileChangedError, type LocalFolder } from "./local-folder";
@@ -11,7 +11,7 @@ export type LocalFileWriterOptions = {
   localFileRecords: LocalFileRecords;
   syncedDocs: SyncedDocs;
   diskQueue: WorkQueue;
-  secret: string;
+  blobTransfer: BlobTransfer;
   /** Null on a receive-only device. A file that changed on that device then stays as it is. */
   localChangeSender: LocalChangeSender | null;
   onDownloadWaiting: (fileId: string) => void;
@@ -65,12 +65,12 @@ export class LocalFileWriter {
     );
   }
 
-  async downloadAttachment(fileId: string, serverUrl: string): Promise<void> {
+  async downloadAttachment(fileId: string): Promise<void> {
     const hash = this.syncedDocs.getContent(fileId);
     if (hash === undefined || hash === this.localFileRecords.getFile(fileId)?.content) {
       return;
     }
-    const bytes = await downloadBlob(serverUrl, this.options.secret, hash);
+    const bytes = await this.options.blobTransfer.downloadBlob(hash);
     await this.options.diskQueue.run(() => this.writeAttachment(fileId, hash, bytes));
   }
 

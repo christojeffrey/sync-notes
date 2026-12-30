@@ -6,6 +6,7 @@ import {
   getAttachmentHashes,
   getFilePaths,
   isNotePath,
+  toVaultId,
   planDiskChanges,
   renamePathCollisions,
 } from "@obsidian-collab/protocol";
@@ -13,6 +14,7 @@ import { LocalChangeSender } from "./local-change-sender";
 import { LocalFileRecords } from "./local-file-records";
 import { LocalFileWriter } from "./local-file-writer";
 import { LocalFolder, listFilesIn } from "./local-folder";
+import { BlobTransfer } from "./blob-transfer";
 import type { SyncNotesSettings } from "./settings";
 import { type ConnectionStatus, SyncConnection } from "./sync-connection";
 import { SyncedDocs } from "./synced-docs";
@@ -26,7 +28,7 @@ const CURSOR_COLORS = ["#e5484d", "#30a46c", "#0090ff", "#f76b15", "#8e4ec6", "#
 export type FolderSyncOptions = {
   app: App;
   settings: SyncNotesSettings;
-  secret: string;
+  password: string;
   onFilesChanged: () => void;
   onStatusChange: (status: SyncStatus) => void;
 };
@@ -57,6 +59,7 @@ export class FolderSync {
   private readonly diskQueue = new WorkQueue();
   /** Uploads and downloads of attachments, kept apart from diskQueue so a slow transfer does not hold back note edits. */
   private readonly transferQueue = new WorkQueue();
+  private readonly blobTransfer = new BlobTransfer();
   private readonly noteWriteTimers = new Map<string, number>();
   private deleteTimer: number | undefined;
   private readonly vaultEventRefs: EventRef[] = [];
@@ -76,10 +79,10 @@ export class FolderSync {
     this.app = options.app;
     // The settings tab changes its object on each keystroke, also when the person never clicks Connect.
     this.settings = { ...options.settings };
-    const { serverUrls, folderPath, isReceiveOnly } = this.settings;
+    const { serverUrls, serverKey, vaultName, folderPath, isReceiveOnly } = this.settings;
     this.connection = new SyncConnection(
       serverUrls,
-      options.secret,
+      { vaultName, password: options.password, serverKey },
       {
         onDocSynced: (docName, hasRelayEveryEdit) => this.applyRelayState(docName, hasRelayEveryEdit),
         onStatusChange: (status) => this.applyConnectionStatus(status),
@@ -88,7 +91,7 @@ export class FolderSync {
     );
     this.syncedDocs = new SyncedDocs({
       connection: this.connection,
-      toLocalDatabaseName: (docName) => this.toLocalDatabaseName(docName),
+      toLocalDatabaseName: (docName) => this.toLocalDatabaseName(`${toVaultId(vaultName)}/${docName}`),
       onNoteTextChange: (fileId) => this.scheduleNoteWrite(fileId),
       onLocalNoteEdit: (fileId) => this.saveRecordChange(fileId, this.localFileRecords.markUnsentEdit(fileId)),
     });
@@ -99,7 +102,7 @@ export class FolderSync {
       localFileRecords: this.localFileRecords,
       syncedDocs: this.syncedDocs,
       diskQueue: this.diskQueue,
-      secret: options.secret,
+      blobTransfer: this.blobTransfer,
     };
     this.localChangeSender = isReceiveOnly
       ? null
@@ -123,11 +126,6 @@ export class FolderSync {
     const { folderDoc } = this.syncedDocs;
     getFilePaths(folderDoc).observe((event) => this.applyFolderDocChange(event));
     getAttachmentHashes(folderDoc).observe((event) => this.applyAttachmentHashChange(event));
-    const isJoinedWithoutRecords =
-      this.settings.hasJoined && this.localFileRecords.joinedFolderPath === null && this.syncedDocs.listFilePaths().size > 0;
-    if (isJoinedWithoutRecords) {
-      await this.localFileRecords.startFolder(this.settings.folderPath);
-    }
     if (this.hasJoined) {
       await this.startFileSync();
     }
@@ -180,8 +178,13 @@ export class FolderSync {
     this.scheduleNoteWrite(fileId);
   }
 
+  /** The vault on the relay and the folder on this device. A change of either one needs a new join. */
+  private get place(): string {
+    return JSON.stringify([toVaultId(this.settings.vaultName), this.settings.folderPath]);
+  }
+
   private get hasJoined(): boolean {
-    return this.localFileRecords.joinedFolderPath === this.settings.folderPath;
+    return this.localFileRecords.joinedPlace === this.place;
   }
 
   private async join(): Promise<void> {
@@ -197,7 +200,7 @@ export class FolderSync {
       return;
     }
     // Saved before the first file, so that an interrupted join goes on after a restart.
-    await this.localFileRecords.startFolder(this.settings.folderPath);
+    await this.localFileRecords.startPlace(this.place);
     if (!this.isStopped) {
       await this.startFileSync();
     }
@@ -327,6 +330,7 @@ export class FolderSync {
   private applyConnectionStatus(status: ConnectionStatus): void {
     if (status.kind === "connected") {
       this.connectedServerUrl = status.serverUrl;
+      this.blobTransfer.useServer(status.serverUrl, status.blobToken);
       this.retryFailedFiles();
       this.reportSyncProgress();
       return;
@@ -335,9 +339,6 @@ export class FolderSync {
     this.syncedDocs.forgetRelayStates();
     window.clearTimeout(this.deleteTimer);
     this.undownloadedFileIds.clear();
-    if (status.kind === "wrongSecret") {
-      new Notice("Sync Notes: the server refused the secret. Check the secret in the settings.");
-    }
     this.options.onStatusChange(status);
   }
 
@@ -449,33 +450,31 @@ export class FolderSync {
   }
 
   private startUploads(): void {
-    const serverUrl = this.connectedServerUrl;
     const { localChangeSender } = this;
-    if (serverUrl === null || localChangeSender === null || !this.syncedDocs.isFolderReceived) {
+    if (this.connectedServerUrl === null || localChangeSender === null || !this.syncedDocs.isFolderReceived) {
       return;
     }
     for (const path of localChangeSender.takeWaitingUploadPaths()) {
       this.runningUploadCount++;
-      void this.uploadAttachment(localChangeSender, path, serverUrl);
+      void this.uploadAttachment(localChangeSender, path);
     }
     this.reportSyncProgress();
   }
 
-  private async uploadAttachment(localChangeSender: LocalChangeSender, path: string, serverUrl: string): Promise<void> {
-    await this.runWork(this.transferQueue, path, () => localChangeSender.uploadAttachment(path, serverUrl));
+  private async uploadAttachment(localChangeSender: LocalChangeSender, path: string): Promise<void> {
+    await this.runWork(this.transferQueue, path, () => localChangeSender.uploadAttachment(path));
     this.runningUploadCount--;
     this.reportSyncProgress();
   }
 
   private startDownload(fileId: string): void {
-    const serverUrl = this.connectedServerUrl;
     const hash = getAttachmentHashes(this.syncedDocs.folderDoc).get(fileId);
-    if (!this.isSyncingFiles || serverUrl === null || hash === undefined || hash === this.localFileRecords.getFile(fileId)?.content) {
+    if (!this.isSyncingFiles || this.connectedServerUrl === null || hash === undefined || hash === this.localFileRecords.getFile(fileId)?.content) {
       return;
     }
     this.undownloadedFileIds.add(fileId);
     this.reportSyncProgress();
-    void this.runWork(this.transferQueue, fileId, () => this.localFileWriter.downloadAttachment(fileId, serverUrl)).then(() => {
+    void this.runWork(this.transferQueue, fileId, () => this.localFileWriter.downloadAttachment(fileId)).then(() => {
       this.undownloadedFileIds.delete(fileId);
       this.reportSyncProgress();
     });
@@ -532,9 +531,8 @@ export class FolderSync {
   }
 
   // IndexedDB is shared by all vaults of this Obsidian install, so the name holds the vault id.
-  // The prefix is the old name of the plugin. A new prefix would make every device lose its sync state.
   private toLocalDatabaseName(name: string): string {
-    return `collab/${this.app.appId}/${name}`;
+    return `sync-notes/${this.app.appId}/${name}`;
   }
 }
 

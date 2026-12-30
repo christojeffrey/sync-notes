@@ -9,7 +9,8 @@ test("a shared folder that does not exist stops the start, because all files wou
     env: {
       PATH: process.env.PATH,
       SERVER_URL: "ws://localhost:1",
-      SYNC_SECRET: "test-secret",
+      VAULT_NAME: "Test",
+      SYNC_PASSWORD: "test-password",
       FOLDER_PATH: join(parentPath, "missing"),
       STATE_PATH: join(parentPath, "state.sqlite"),
     },

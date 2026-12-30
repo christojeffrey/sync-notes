@@ -7,9 +7,10 @@ import { join } from "node:path";
 import { Awareness, applyAwarenessUpdate } from "y-protocols/awareness";
 import * as Y from "yjs";
 import {
+  DeviceHandshake,
   FOLDER_DOC_NAME,
   SYNC_SUBPROTOCOL,
-  WRONG_SECRET_CLOSE_CODE,
+  WRONG_PASSWORD_CLOSE_CODE,
   applySyncFrame,
   decodeFrame,
   encodeAwarenessFrame,
@@ -19,7 +20,7 @@ import {
 } from "@obsidian-collab/protocol";
 import { startSyncServer } from "./sync-server";
 
-const SECRET = "test-secret";
+const PASSWORD = "test-password";
 const NOTE_ID = "note-1";
 
 const openSockets: WebSocket[] = [];
@@ -42,8 +43,8 @@ function makeBlobFolder(): string {
   return blobFolderPath;
 }
 
-function startServer(database = new Database(":memory:"), blobFolderPath = makeBlobFolder()): number {
-  const server = startSyncServer({ port: 0, secret: SECRET, database, blobFolderPath, isTrustedDevice: async () => false });
+function startServer(database = new Database(":memory:"), blobFolderPath = makeBlobFolder(), isTrusted = false): number {
+  const server = startSyncServer({ port: 0, password: PASSWORD, database, blobFolderPath, isTrustedDevice: async () => isTrusted });
   runningServers.push(server);
   return server.port!;
 }
@@ -52,12 +53,13 @@ type TestDevice = {
   socket: WebSocket;
   noteDoc: Y.Doc;
   awareness: Awareness;
+  whenAccepted: Promise<{ blobToken: string; serverKey: string }>;
   whenNoteSynced: Promise<void>;
   whenClosed: Promise<number>;
 };
 
-/** Connects like the plugin does: the secret first, then sync step 1 for the note. */
-function connectDevice(port: number, secret: string): TestDevice {
+/** Connects like the plugin does: the handshake first, then sync step 1 for the note. */
+function connectDevice(port: number, password: string, vaultName = "test"): TestDevice {
   const socket = new WebSocket(`ws://localhost:${port}`, SYNC_SUBPROTOCOL);
   socket.binaryType = "arraybuffer";
   openSockets.push(socket);
@@ -67,11 +69,22 @@ function connectDevice(port: number, secret: string): TestDevice {
   const whenNoteSynced = new Promise<void>((resolve) => (resolveNoteSynced = resolve));
   const whenClosed = new Promise<number>((resolve) => (socket.onclose = (event) => resolve(event.code)));
 
-  socket.onopen = () => {
-    socket.send(secret);
-    socket.send(encodeSyncStep1Frame(NOTE_ID, noteDoc));
-  };
-  socket.onmessage = (event: MessageEvent<ArrayBuffer>) => {
+  const handshake = new DeviceHandshake({ vaultName, password, serverKey: null }, (message) => socket.send(message));
+  let resolveAccepted: (accepted: { blobToken: string; serverKey: string }) => void;
+  const whenAccepted = new Promise<{ blobToken: string; serverKey: string }>((resolve) => (resolveAccepted = resolve));
+  let isAccepted = false;
+
+  socket.onopen = () => handshake.start();
+  socket.onmessage = async (event: MessageEvent<string | ArrayBuffer>) => {
+    if (typeof event.data === "string") {
+      const result = await handshake.readMessage(event.data);
+      if (result?.kind === "accepted") {
+        isAccepted = true;
+        socket.send(encodeSyncStep1Frame(NOTE_ID, noteDoc));
+        resolveAccepted(result);
+      }
+      return;
+    }
     const frame = decodeFrame(new Uint8Array(event.data));
     if (frame.kind === "awareness") {
       applyAwarenessUpdate(awareness, frame.awarenessUpdate, socket);
@@ -86,12 +99,12 @@ function connectDevice(port: number, secret: string): TestDevice {
     }
   };
   noteDoc.on("update", (update: Uint8Array, origin: unknown) => {
-    // Before the socket opens, sync step 1 on open carries these edits, as in the plugin.
-    if (origin !== socket && socket.readyState === WebSocket.OPEN) {
+    // Before the handshake ends, the first sync step 1 carries these edits, as in the plugin.
+    if (origin !== socket && isAccepted && socket.readyState === WebSocket.OPEN) {
       socket.send(encodeDocUpdateFrame(NOTE_ID, update));
     }
   });
-  return { socket, noteDoc, awareness, whenNoteSynced, whenClosed };
+  return { socket, noteDoc, awareness, whenAccepted, whenNoteSynced, whenClosed };
 }
 
 async function waitFor(condition: () => boolean): Promise<void> {
@@ -101,19 +114,19 @@ async function waitFor(condition: () => boolean): Promise<void> {
   expect(condition()).toBe(true);
 }
 
-test("a device with a wrong secret is disconnected and receives no note text", async () => {
+test("a device with a wrong password is disconnected and receives no note text", async () => {
   const port = startServer();
-  const laptop = connectDevice(port, SECRET);
+  const laptop = connectDevice(port, PASSWORD);
   await laptop.whenNoteSynced;
   getNoteText(laptop.noteDoc).insert(0, "private");
 
   const stranger = connectDevice(port, "guess");
 
-  expect(await stranger.whenClosed).toBe(WRONG_SECRET_CLOSE_CODE);
+  expect(await stranger.whenClosed).toBe(WRONG_PASSWORD_CLOSE_CODE);
   expect(getNoteText(stranger.noteDoc).toString()).toBe("");
 });
 
-test("a device that sends a doc frame before the secret is disconnected", async () => {
+test("a device that sends a doc frame before the handshake is disconnected", async () => {
   const port = startServer();
   const socket = new WebSocket(`ws://localhost:${port}`, SYNC_SUBPROTOCOL);
   openSockets.push(socket);
@@ -121,13 +134,13 @@ test("a device that sends a doc frame before the secret is disconnected", async 
 
   socket.onopen = () => socket.send(encodeSyncStep1Frame(FOLDER_DOC_NAME, new Y.Doc()));
 
-  expect(await whenClosed).toBe(WRONG_SECRET_CLOSE_CODE);
+  expect(await whenClosed).toBe(1008);
 });
 
 test("typing on one device appears on the other device", async () => {
   const port = startServer();
-  const laptop = connectDevice(port, SECRET);
-  const phone = connectDevice(port, SECRET);
+  const laptop = connectDevice(port, PASSWORD);
+  const phone = connectDevice(port, PASSWORD);
   await Promise.all([laptop.whenNoteSynced, phone.whenNoteSynced]);
 
   getNoteText(laptop.noteDoc).insert(0, "ship v1");
@@ -137,13 +150,13 @@ test("typing on one device appears on the other device", async () => {
 
 test("edits made while a device was offline merge into the server copy when it connects", async () => {
   const port = startServer();
-  const laptop = connectDevice(port, SECRET);
+  const laptop = connectDevice(port, PASSWORD);
   await laptop.whenNoteSynced;
   getNoteText(laptop.noteDoc).insert(0, "online ");
   const offlinePhoneDoc = new Y.Doc();
   getNoteText(offlinePhoneDoc).insert(0, "offline");
 
-  const phone = connectDevice(port, SECRET);
+  const phone = connectDevice(port, PASSWORD);
   Y.applyUpdate(phone.noteDoc, Y.encodeStateAsUpdate(offlinePhoneDoc));
   await phone.whenNoteSynced;
 
@@ -155,7 +168,7 @@ test("edits made while a device was offline merge into the server copy when it c
 test("a note survives a server restart", async () => {
   const database = new Database(":memory:");
   const firstPort = startServer(database);
-  const laptop = connectDevice(firstPort, SECRET);
+  const laptop = connectDevice(firstPort, PASSWORD);
   await laptop.whenNoteSynced;
   getNoteText(laptop.noteDoc).insert(0, "kept");
   await Bun.sleep(50);
@@ -163,7 +176,7 @@ test("a note survives a server restart", async () => {
   await laptop.whenClosed;
 
   const secondPort = startServer(database);
-  const phone = connectDevice(secondPort, SECRET);
+  const phone = connectDevice(secondPort, PASSWORD);
   await phone.whenNoteSynced;
 
   expect(getNoteText(phone.noteDoc).toString()).toBe("kept");
@@ -171,8 +184,8 @@ test("a note survives a server restart", async () => {
 
 test("a device that opens a note late still sees the cursor of a device that opened it earlier", async () => {
   const port = startServer();
-  const laptop = connectDevice(port, SECRET);
-  const phone = connectDevice(port, SECRET);
+  const laptop = connectDevice(port, PASSWORD);
+  const phone = connectDevice(port, PASSWORD);
   await Promise.all([laptop.whenNoteSynced, phone.whenNoteSynced]);
   laptop.awareness.setLocalStateField("user", { name: "laptop" });
   laptop.socket.send(encodeAwarenessFrame(NOTE_ID, laptop.awareness, [laptop.awareness.clientID]));
@@ -188,33 +201,35 @@ function hashBytes(bytes: Uint8Array): string {
   return new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
 }
 
-function sendBlobRequest(port: number, hash: string, init: { method: string; secret: string; body?: Uint8Array<ArrayBuffer> }): Promise<Response> {
+function sendBlobRequest(port: number, hash: string, init: { method: string; blobToken: string; body?: Uint8Array<ArrayBuffer> }): Promise<Response> {
   return fetch(`http://localhost:${port}/blobs/${hash}`, {
     method: init.method,
-    headers: { Authorization: `Bearer ${init.secret}` },
+    headers: { Authorization: `Bearer ${init.blobToken}` },
     body: init.body,
   });
 }
 
 test("an attachment uploaded by one device downloads with the same bytes on another device", async () => {
   const port = startServer();
+  const { blobToken } = await connectDevice(port, PASSWORD).whenAccepted;
   const imageBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]);
   const hash = hashBytes(imageBytes);
 
-  const uploadResponse = await sendBlobRequest(port, hash, { method: "PUT", secret: SECRET, body: imageBytes });
-  const downloadResponse = await sendBlobRequest(port, hash, { method: "GET", secret: SECRET });
+  const uploadResponse = await sendBlobRequest(port, hash, { method: "PUT", blobToken, body: imageBytes });
+  const downloadResponse = await sendBlobRequest(port, hash, { method: "GET", blobToken });
 
   expect(uploadResponse.status).toBe(204);
   expect(new Uint8Array(await downloadResponse.arrayBuffer())).toEqual(imageBytes);
 });
 
-test("an attachment upload with a wrong secret is refused and stores nothing", async () => {
+test("an attachment upload with a wrong token is refused and stores nothing", async () => {
   const port = startServer();
+  const { blobToken } = await connectDevice(port, PASSWORD).whenAccepted;
   const imageBytes = new Uint8Array([1, 2, 3]);
   const hash = hashBytes(imageBytes);
 
-  const uploadResponse = await sendBlobRequest(port, hash, { method: "PUT", secret: "wrong-secret", body: imageBytes });
-  const downloadResponse = await sendBlobRequest(port, hash, { method: "GET", secret: SECRET });
+  const uploadResponse = await sendBlobRequest(port, hash, { method: "PUT", blobToken: "wrong-token", body: imageBytes });
+  const downloadResponse = await sendBlobRequest(port, hash, { method: "GET", blobToken });
 
   expect(uploadResponse.status).toBe(401);
   expect(downloadResponse.status).toBe(404);
@@ -222,10 +237,11 @@ test("an attachment upload with a wrong secret is refused and stores nothing", a
 
 test("an attachment whose bytes do not match its hash is refused and stores nothing", async () => {
   const port = startServer();
+  const { blobToken } = await connectDevice(port, PASSWORD).whenAccepted;
   const claimedHash = hashBytes(new Uint8Array([1, 2, 3]));
 
-  const uploadResponse = await sendBlobRequest(port, claimedHash, { method: "PUT", secret: SECRET, body: new Uint8Array([9, 9, 9]) });
-  const downloadResponse = await sendBlobRequest(port, claimedHash, { method: "GET", secret: SECRET });
+  const uploadResponse = await sendBlobRequest(port, claimedHash, { method: "PUT", blobToken, body: new Uint8Array([9, 9, 9]) });
+  const downloadResponse = await sendBlobRequest(port, claimedHash, { method: "GET", blobToken });
 
   expect(uploadResponse.status).toBe(400);
   expect(downloadResponse.status).toBe(404);
@@ -246,7 +262,7 @@ test("an outdated client that asks for no subprotocol is refused", async () => {
 
 test("a malformed frame closes the connection of its sender and no other connection", async () => {
   const port = startServer();
-  const laptop = connectDevice(port, SECRET);
+  const laptop = connectDevice(port, PASSWORD);
   await laptop.whenNoteSynced;
   const malformedFrames = [
     new Uint8Array(),
@@ -257,13 +273,13 @@ test("a malformed frame closes the connection of its sender and no other connect
   ];
 
   for (const malformedFrame of malformedFrames) {
-    const faultyDevice = connectDevice(port, SECRET);
+    const faultyDevice = connectDevice(port, PASSWORD);
     await faultyDevice.whenNoteSynced;
     faultyDevice.socket.send(malformedFrame);
     expect(await faultyDevice.whenClosed).toBe(1007);
   }
 
-  const phone = connectDevice(port, SECRET);
+  const phone = connectDevice(port, PASSWORD);
   await phone.whenNoteSynced;
   getNoteText(laptop.noteDoc).insert(0, "still live");
   await waitFor(() => getNoteText(phone.noteDoc).toString() === "still live");
@@ -272,9 +288,9 @@ test("a malformed frame closes the connection of its sender and no other connect
 test("a doc with a damaged row gets no answer, and the other docs of that device sync", async () => {
   const database = new Database(":memory:");
   const port = startServer(database);
-  database.run("INSERT INTO doc_updates (doc_id, \"update\") VALUES ('damaged-note', ?)", [new Uint8Array([1, 1, 5])]);
-  const laptop = connectDevice(port, SECRET);
-  const phone = connectDevice(port, SECRET);
+  database.run("INSERT INTO doc_updates (doc_id, \"update\") VALUES ('test/damaged-note', ?)", [new Uint8Array([1, 1, 5])]);
+  const laptop = connectDevice(port, PASSWORD);
+  const phone = connectDevice(port, PASSWORD);
   await Promise.all([laptop.whenNoteSynced, phone.whenNoteSynced]);
 
   laptop.socket.send(encodeSyncStep1Frame("damaged-note", new Y.Doc()));
@@ -287,18 +303,18 @@ test("a doc with a damaged row gets no answer, and the other docs of that device
 test("an update that the database refuses disconnects its devices, and is stored when they connect again", async () => {
   const database = new Database(":memory:");
   const port = startServer(database);
-  const laptop = connectDevice(port, SECRET);
-  const phone = connectDevice(port, SECRET);
+  const laptop = connectDevice(port, PASSWORD);
+  const phone = connectDevice(port, PASSWORD);
   await Promise.all([laptop.whenNoteSynced, phone.whenNoteSynced]);
   database.run("CREATE TRIGGER disk_full BEFORE INSERT ON doc_updates BEGIN SELECT RAISE(ABORT, 'disk full'); END");
 
   getNoteText(laptop.noteDoc).insert(0, "not lost");
   const closeCodes = await Promise.all([laptop.whenClosed, phone.whenClosed]);
   database.run("DROP TRIGGER disk_full");
-  const reconnectedLaptop = connectDevice(port, SECRET);
+  const reconnectedLaptop = connectDevice(port, PASSWORD);
   Y.applyUpdate(reconnectedLaptop.noteDoc, Y.encodeStateAsUpdate(laptop.noteDoc));
   await reconnectedLaptop.whenNoteSynced;
-  const reconnectedPhone = connectDevice(port, SECRET);
+  const reconnectedPhone = connectDevice(port, PASSWORD);
   await reconnectedPhone.whenNoteSynced;
 
   expect(closeCodes).toEqual([1011, 1011]);
@@ -307,13 +323,13 @@ test("an update that the database refuses disconnects its devices, and is stored
 
 test("a device that reads too slowly is disconnected, so it does not miss a dropped frame", async () => {
   const database = new Database(":memory:");
-  const port = startServer(database);
+  const port = startServer(database, undefined, true);
   const noteCount = 60;
   const largeDoc = new Y.Doc();
   getNoteText(largeDoc).insert(0, "x".repeat(1_000_000));
   const largeUpdate = Y.encodeStateAsUpdate(largeDoc);
   for (let noteNumber = 0; noteNumber < noteCount; noteNumber++) {
-    database.run('INSERT INTO doc_updates (doc_id, "update") VALUES (?, ?)', [`large-${noteNumber}`, largeUpdate]);
+    database.run('INSERT INTO doc_updates (doc_id, "update") VALUES (?, ?)', [`test/large-${noteNumber}`, largeUpdate]);
   }
 
   // A WebSocket client always reads, so a plain socket plays the device that does not.
@@ -325,8 +341,9 @@ test("a device that reads too slowly is disconnected, so it does not miss a drop
       "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
   );
   await new Promise<void>((resolve) => slowSocket.once("data", () => resolve()));
+  slowSocket.write(encodeClientMessage(new TextEncoder().encode(JSON.stringify({ vaultId: "test", nonce: "" })), "text"));
+  await Bun.sleep(200);
   slowSocket.pause();
-  slowSocket.write(encodeClientMessage(new TextEncoder().encode(SECRET), "text"));
   for (let noteNumber = 0; noteNumber < noteCount; noteNumber++) {
     slowSocket.write(encodeClientMessage(encodeSyncStep1Frame(`large-${noteNumber}`, new Y.Doc()), "binary"));
   }
@@ -342,7 +359,7 @@ function encodeClientMessage(payload: Uint8Array, kind: "text" | "binary"): Uint
   return new Uint8Array([finalFrameOpcode, 0x80 | payload.length, 0, 0, 0, 0, ...payload]);
 }
 
-test("a connection that never sends the secret is closed", async () => {
+test("a connection that never starts the handshake is closed", async () => {
   const port = startServer();
   const socket = new WebSocket(`ws://localhost:${port}`, SYNC_SUBPROTOCOL);
   openSockets.push(socket);
@@ -355,37 +372,92 @@ test("a connection that never sends the secret is closed", async () => {
 test("a blob that a power loss emptied is reported as missing, not served, and replaced by the next upload", async () => {
   const blobFolderPath = makeBlobFolder();
   const port = startServer(undefined, blobFolderPath);
+  const { blobToken } = await connectDevice(port, PASSWORD).whenAccepted;
   const imageBytes = new Uint8Array([1, 2, 3]);
   const hash = hashBytes(imageBytes);
-  await sendBlobRequest(port, hash, { method: "PUT", secret: SECRET, body: imageBytes });
+  await sendBlobRequest(port, hash, { method: "PUT", blobToken, body: imageBytes });
   writeFileSync(join(blobFolderPath, hash), "");
 
-  const missingHashes = await askMissingHashes(port, [hash]).then((response) => response.json());
-  const damagedDownload = await sendBlobRequest(port, hash, { method: "GET", secret: SECRET });
-  await sendBlobRequest(port, hash, { method: "PUT", secret: SECRET, body: imageBytes });
-  const download = await sendBlobRequest(port, hash, { method: "GET", secret: SECRET });
+  const missingHashes = await askMissingHashes(port, [hash], blobToken).then((response) => response.json());
+  const damagedDownload = await sendBlobRequest(port, hash, { method: "GET", blobToken });
+  await sendBlobRequest(port, hash, { method: "PUT", blobToken, body: imageBytes });
+  const download = await sendBlobRequest(port, hash, { method: "GET", blobToken });
 
   expect(missingHashes).toEqual([hash]);
   expect(damagedDownload.status).toBe(404);
   expect(new Uint8Array(await download.arrayBuffer())).toEqual(imageBytes);
-  expect(await askMissingHashes(port, [hash]).then((response) => response.json())).toEqual([]);
+  expect(await askMissingHashes(port, [hash], blobToken).then((response) => response.json())).toEqual([]);
   expect(readdirSync(blobFolderPath)).toEqual([hash]);
 });
 
-test("a question about missing blobs needs the secret and accepts only hashes", async () => {
+test("a question about missing blobs needs a token and accepts only hashes", async () => {
   const port = startServer();
+  const { blobToken } = await connectDevice(port, PASSWORD).whenAccepted;
 
-  const strangerResponse = await askMissingHashes(port, [], "wrong-secret");
-  const pathResponse = await askMissingHashes(port, ["../sync.sqlite"]);
+  const strangerResponse = await askMissingHashes(port, [], "wrong-token");
+  const pathResponse = await askMissingHashes(port, ["../sync.sqlite"], blobToken);
 
   expect(strangerResponse.status).toBe(401);
   expect(pathResponse.status).toBe(400);
 });
 
-function askMissingHashes(port: number, hashes: string[], secret = SECRET): Promise<Response> {
+function askMissingHashes(port: number, hashes: string[], blobToken: string): Promise<Response> {
   return fetch(`http://localhost:${port}/blobs/missing`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${secret}` },
+    headers: { Authorization: `Bearer ${blobToken}` },
     body: JSON.stringify(hashes),
   });
 }
+
+test("two vaults on one server keep their notes apart, and capitals in the name do not matter", async () => {
+  const port = startServer();
+  const work = connectDevice(port, PASSWORD, "Work");
+  await work.whenNoteSynced;
+  getNoteText(work.noteDoc).insert(0, "work text");
+
+  const otherWork = connectDevice(port, PASSWORD, " work ");
+  const personal = connectDevice(port, PASSWORD, "Personal");
+  await Promise.all([otherWork.whenNoteSynced, personal.whenNoteSynced]);
+
+  await waitFor(() => getNoteText(otherWork.noteDoc).toString() === "work text");
+  getNoteText(personal.noteDoc).insert(0, "personal text");
+  await Bun.sleep(100);
+  expect(getNoteText(work.noteDoc).toString()).toBe("work text");
+  expect(getNoteText(personal.noteDoc).toString()).toBe("personal text");
+});
+
+test("a server keeps its key after a restart", async () => {
+  const database = new Database(":memory:");
+  const { serverKey } = await connectDevice(startServer(database), PASSWORD).whenAccepted;
+
+  const restarted = await connectDevice(startServer(database), PASSWORD).whenAccepted;
+
+  expect(restarted.serverKey).toBe(serverKey);
+});
+
+test("the password never travels, and a stranger's proof does not work for the next connection", async () => {
+  const port = startServer();
+  const sentMessages: string[] = [];
+  const socket = new WebSocket(`ws://localhost:${port}`, SYNC_SUBPROTOCOL);
+  openSockets.push(socket);
+  const handshake = new DeviceHandshake({ vaultName: "test", password: PASSWORD, serverKey: null }, (message) => {
+    sentMessages.push(message);
+    socket.send(message);
+  });
+  socket.onopen = () => handshake.start();
+  await new Promise<void>((resolve) => {
+    socket.onmessage = async ({ data }: MessageEvent<string>) => {
+      if ((await handshake.readMessage(data))?.kind === "accepted") {
+        resolve();
+      }
+    };
+  });
+
+  const replay = new WebSocket(`ws://localhost:${port}`, SYNC_SUBPROTOCOL);
+  openSockets.push(replay);
+  replay.onopen = () => sentMessages.forEach((message) => replay.send(message));
+  const closeCode = await new Promise<number>((resolve) => (replay.onclose = ({ code }) => resolve(code)));
+
+  expect(sentMessages.join()).not.toContain(PASSWORD);
+  expect(closeCode).toBe(WRONG_PASSWORD_CLOSE_CODE);
+});

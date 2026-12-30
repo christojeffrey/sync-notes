@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { mkdirSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { BlobClient } from "./blob-client";
-import { FolderMirror, WrongSecretError } from "./folder-mirror";
+import { FolderMirror, WrongPasswordError } from "./folder-mirror";
 import { LocalFolder } from "./local-folder";
 import { SyncLoop } from "./sync-loop";
 import { SyncedFileStore } from "./synced-file-store";
@@ -14,7 +14,8 @@ const NEEDS_ATTENTION_EXIT_CODE = 2;
 Object.assign(globalThis, { window: globalThis });
 
 const serverUrl = readVariable("SERVER_URL");
-const secret = readVariable("SYNC_SECRET");
+const vaultName = readVariable("VAULT_NAME");
+const password = readVariable("SYNC_PASSWORD");
 const folderPath = resolve(readVariable("FOLDER_PATH"));
 const statePath = resolve(readVariable("STATE_PATH"));
 if (!statSync(folderPath, { throwIfNoEntry: false })?.isDirectory()) {
@@ -27,10 +28,11 @@ database.run("PRAGMA journal_mode = WAL");
 
 const folderMirror = new FolderMirror({
   serverUrl,
-  secret,
+  vaultName,
+  password,
   localFolder: new LocalFolder(folderPath),
   syncedFileStore: new SyncedFileStore(database),
-  blobClient: new BlobClient(serverUrl, secret),
+  blobClient: new BlobClient(serverUrl),
   isDownloadOnly: process.env.DOWNLOAD_ONLY === "1",
   log: (message) => console.log(message),
 });
@@ -39,7 +41,7 @@ const syncLoop = new SyncLoop(folderPath, folderMirror, () => console.log(`Synce
 try {
   await syncLoop.run();
 } catch (error) {
-  if (error instanceof WrongSecretError) {
+  if (error instanceof WrongPasswordError) {
     stopForAttention(error.message);
   }
   throw error;
