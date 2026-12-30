@@ -24,8 +24,6 @@ export const DEFAULT_SETTINGS: SyncNotesSettings = {
   isReceiveOnly: false,
 };
 
-export const PASSWORD_ID = "sync-notes-password";
-
 export class SyncNotesSettingTab extends PluginSettingTab {
   private statusSetting: Setting | null = null;
   private addressList: AddressList | null = null;
@@ -51,6 +49,12 @@ export class SyncNotesSettingTab extends PluginSettingTab {
       settings.vaultName = vaultName === "" ? this.app.vault.getName() : vaultName;
       return settings.vaultName;
     });
+
+    const passwordEl = this.addTextSetting(containerEl, "Password", "The password that you chose for the server.", plugin.password, async (password) => {
+      plugin.savePassword(password);
+      return password;
+    });
+    passwordEl.type = "password";
 
     new Setting(containerEl).setName("Server addresses").setDesc("Uses the first one that works.").setHeading();
     this.addressList = new AddressList(containerEl.createDiv(), plugin);
@@ -125,17 +129,20 @@ export class SyncNotesSettingTab extends PluginSettingTab {
     description: string,
     value: string,
     changeSetting: (text: string) => Promise<string>,
-  ): void {
+  ): HTMLInputElement {
+    let inputEl: HTMLInputElement;
     new Setting(parentEl)
       .setName(name)
       .setDesc(description)
       .addText((text) => {
+        inputEl = text.inputEl;
         text.setValue(value);
-        text.inputEl.addEventListener("change", async () => {
+        inputEl.addEventListener("change", async () => {
           text.setValue(await changeSetting(text.getValue().trim()));
           await this.plugin.saveSettingsAndRestartSync();
         });
       });
+    return inputEl!;
   }
 
   private showStatus(): void {

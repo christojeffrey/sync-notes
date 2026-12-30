@@ -10,6 +10,7 @@ import {
   DeviceHandshake,
   FOLDER_DOC_NAME,
   SYNC_SUBPROTOCOL,
+  type ServerHello,
   WRONG_PASSWORD_CLOSE_CODE,
   applySyncFrame,
   decodeFrame,
@@ -17,6 +18,7 @@ import {
   encodeDocUpdateFrame,
   encodeSyncStep1Frame,
   getNoteText,
+  provePassword,
 } from "@obsidian-collab/protocol";
 import { startSyncServer } from "./sync-server";
 
@@ -43,8 +45,8 @@ function makeBlobFolder(): string {
   return blobFolderPath;
 }
 
-function startServer(database = new Database(":memory:"), blobFolderPath = makeBlobFolder(), isTrusted = false): number {
-  const server = startSyncServer({ port: 0, password: PASSWORD, database, blobFolderPath, isTrustedDevice: async () => isTrusted });
+function startServer(database = new Database(":memory:"), blobFolderPath = makeBlobFolder()): number {
+  const server = startSyncServer({ port: 0, password: PASSWORD, database, blobFolderPath });
   runningServers.push(server);
   return server.port!;
 }
@@ -323,7 +325,7 @@ test("an update that the database refuses disconnects its devices, and is stored
 
 test("a device that reads too slowly is disconnected, so it does not miss a dropped frame", async () => {
   const database = new Database(":memory:");
-  const port = startServer(database, undefined, true);
+  const port = startServer(database);
   const noteCount = 60;
   const largeDoc = new Y.Doc();
   getNoteText(largeDoc).insert(0, "x".repeat(1_000_000));
@@ -341,7 +343,12 @@ test("a device that reads too slowly is disconnected, so it does not miss a drop
       "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
   );
   await new Promise<void>((resolve) => slowSocket.once("data", () => resolve()));
+  const whenHello = new Promise<string>((resolve) => slowSocket.once("data", (data) => resolve(data.toString("latin1"))));
   slowSocket.write(encodeClientMessage(new TextEncoder().encode(JSON.stringify({ vaultId: "test", nonce: "" })), "text"));
+  const helloFrame = await whenHello;
+  const { nonce, serverKey } = JSON.parse(helloFrame.slice(helloFrame.indexOf("{"))) as ServerHello;
+  const proof = await provePassword(PASSWORD, "device", nonce, serverKey);
+  slowSocket.write(encodeClientMessage(new TextEncoder().encode(JSON.stringify({ proof })), "text"));
   await Bun.sleep(200);
   slowSocket.pause();
   for (let noteNumber = 0; noteNumber < noteCount; noteNumber++) {

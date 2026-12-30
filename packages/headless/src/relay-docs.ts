@@ -64,7 +64,7 @@ export class RelayDocs {
       },
     };
     // The relay proves that it knows the password, so this client does not need its key.
-    const credentials = { vaultName: options.vaultName, password: options.password, serverKey: null, mustServerProvePassword: true };
+    const credentials = { vaultName: options.vaultName, password: options.password, serverKey: null };
     this.connection = new SyncConnection([options.serverUrl], credentials, events, direction);
   }
 

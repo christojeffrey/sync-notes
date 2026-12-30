@@ -28,9 +28,6 @@ const QUIET_MILLIS = 400;
 const SETTLE_MILLIS = 80;
 const LONGEST_WAIT_MILLIS = 4000;
 
-/** Stands for the Tailscale account check of the relay. */
-export const relayTrust = { isDeviceTrusted: false };
-
 let database: Database;
 let server: ReturnType<typeof startSyncServer>;
 let blobFolderPath: string;
@@ -42,9 +39,8 @@ export function useTestRelay(): void {
   beforeEach(() => {
     database = new Database(":memory:");
     blobFolderPath = mkdtempSync(join(tmpdir(), "collab-plugin-"));
-    server = startSyncServer({ port: 0, password: PASSWORD, database, blobFolderPath, isTrustedDevice: async () => relayTrust.isDeviceTrusted });
+    server = startSyncServer({ port: 0, password: PASSWORD, database, blobFolderPath });
     runningSyncs = [];
-    relayTrust.isDeviceTrusted = false;
     Notice.messages.length = 0;
     network.beforeRequest = async () => {};
     network.changeResponse = (bytes) => bytes;
@@ -75,7 +71,7 @@ export async function moveToServer(device: Device, serverUrl: string): Promise<v
 /** Starts a relay that has the same password and its own notes. Returns its URL. */
 export function startOtherRelay(): string {
   const otherDatabase = new Database(":memory:");
-  const otherServer = startSyncServer({ port: 0, password: PASSWORD, database: otherDatabase, blobFolderPath, isTrustedDevice: async () => false });
+  const otherServer = startSyncServer({ port: 0, password: PASSWORD, database: otherDatabase, blobFolderPath });
   otherServers.push(otherServer);
   return `ws://localhost:${otherServer.port}`;
 }
@@ -241,7 +237,7 @@ export function clearRelay(): void {
 export async function restartRelay(): Promise<void> {
   const { port } = server;
   await server.stop(true);
-  server = startSyncServer({ port: port!, password: PASSWORD, database, blobFolderPath, isTrustedDevice: async () => relayTrust.isDeviceTrusted });
+  server = startSyncServer({ port: port!, password: PASSWORD, database, blobFolderPath });
 }
 
 /** Stores an entry in the relay's folder doc that the plugin itself would never send. */

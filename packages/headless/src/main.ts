@@ -54,7 +54,7 @@ try {
 }
 
 function readVariable(name: string): string {
-  const value = process.env[name];
+  const value = process.env[name]?.trim();
   if (value === undefined || value === "") {
     return stopForAttention(`Set ${name}.`);
   }

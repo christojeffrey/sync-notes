@@ -2,12 +2,9 @@ import { Platform, Setting, type TextComponent } from "obsidian";
 import type SyncNotesPlugin from "./main";
 import { findRelayUrls } from "./relay-finder";
 import { type ServerCheckResult, checkServer, describeServerAddress, readServerAddress } from "./server-address";
-import { PASSWORD_ID } from "./settings";
 
-/** Asks for an address, and for the password only when the server at that address needs it. */
+/** Asks for an address, and adds it only when the server at that address accepts the password. */
 export class AddAddressForm {
-  private password = "";
-  private isPasswordAsked = false;
   private isChecking = false;
   private problem = "";
   private formEl: HTMLElement | null = null;
@@ -33,15 +30,6 @@ export class AddAddressForm {
       this.address = address;
       addressText.setValue(address);
     });
-    if (this.isPasswordAsked) {
-      new Setting(formEl)
-        .setName("Password")
-        .setDesc("The SYNC_PASSWORD of your server.")
-        .addText((text) => {
-          text.inputEl.type = "password";
-          text.setValue(this.password).onChange((password) => (this.password = password));
-        });
-    }
     new Setting(formEl)
       .setDesc(this.problem)
       .addButton((button) => button.setButtonText("Cancel").onClick(() => this.close()))
@@ -89,10 +77,13 @@ export class AddAddressForm {
       this.showProblem("This address is already in the list.");
       return;
     }
+    const { password } = this.plugin;
+    if (password === "") {
+      this.showProblem("Enter the password first.");
+      return;
+    }
     this.isChecking = true;
     this.showProblem("");
-    const { secretStorage } = this.plugin.app;
-    const password = this.password === "" ? (secretStorage.getSecret(PASSWORD_ID) ?? "") : this.password;
     const result = await checkServer(serverUrl, { vaultName: settings.vaultName, password, serverKey: settings.serverKey });
     this.isChecking = false;
     if (this.plugin.settingTab.addAddressForm !== this) {
@@ -100,12 +91,8 @@ export class AddAddressForm {
       return;
     }
     if (result.kind !== "accepted") {
-      this.isPasswordAsked ||= result.kind === "passwordNeeded" || result.kind === "wrongPassword";
       this.showProblem(describeProblem(result.kind));
       return;
-    }
-    if (this.password !== "") {
-      secretStorage.setSecret(PASSWORD_ID, this.password);
     }
     settings.serverUrls = [...settings.serverUrls, serverUrl];
     settings.serverKey = result.serverKey;
@@ -121,8 +108,6 @@ export class AddAddressForm {
 
 function describeProblem(kind: Exclude<ServerCheckResult["kind"], "accepted">): string {
   switch (kind) {
-    case "passwordNeeded":
-      return "This server needs a password.";
     case "wrongPassword":
       return "The password is wrong.";
     case "differentServer":

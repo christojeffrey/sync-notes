@@ -1,5 +1,7 @@
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { FOLDER_DOC_NAME, SYNC_SUBPROTOCOL, addFile, encodeDocUpdateFrame } from "@obsidian-collab/protocol";
+import { ServerIdentity } from "@obsidian-collab/server/src/server-identity";
 import * as Y from "yjs";
 import {
   checkServer,
@@ -14,7 +16,6 @@ import {
   readServerKey,
   removeFile,
   readServerAddress,
-  relayTrust,
   shareFiles,
   startOtherRelay,
   startSync,
@@ -57,21 +58,16 @@ test("the check of an address says what is wrong with it", async () => {
   const credentials = { vaultName: "test", password: PASSWORD, serverKey: null };
 
   const accepted = await checkServer(serverUrl!, credentials);
-  const withoutPassword = await checkServer(serverUrl!, { ...credentials, password: "" });
   const wrongPassword = await checkServer(serverUrl!, { ...credentials, password: "guess" });
   const unreachable = await checkServer(UNREACHABLE_URL, credentials);
   const { serverKey } = accepted as { serverKey: string };
   const otherServer = await checkServer(startOtherRelay(), { ...credentials, serverKey });
-  relayTrust.isDeviceTrusted = true;
-  const trusted = await checkServer(serverUrl!, { ...credentials, password: "" });
 
-  expect([accepted, withoutPassword, wrongPassword, unreachable, otherServer, trusted].map(({ kind }) => kind)).toEqual([
+  expect([accepted, wrongPassword, unreachable, otherServer].map(({ kind }) => kind)).toEqual([
     "accepted",
-    "passwordNeeded",
     "wrongPassword",
     "noAnswer",
     "differentServer",
-    "accepted",
   ]);
 });
 
@@ -187,3 +183,32 @@ test("devices that share notes move to a new empty server one after the other wi
   await waitForDevice(laptop, { "Plan.md": "New plan" });
   expect(readDevice(phone)).toEqual({ "Plan.md": "New plan" });
 }, 15000);
+
+test("a server that welcomes a device without knowing the password gets no notes", async () => {
+  const { serverKey, sign } = await ServerIdentity.load(new Database(":memory:"));
+  const sentFrames: unknown[] = [];
+  const stranger = Bun.serve({
+    port: 0,
+    fetch: (request, server) =>
+      server.upgrade(request, { headers: { "Sec-WebSocket-Protocol": SYNC_SUBPROTOCOL }, data: undefined }) ? undefined : new Response("No"),
+    websocket: {
+      message: async (socket, message) => {
+        if (typeof message !== "string") {
+          sentFrames.push(message);
+          return;
+        }
+        const { nonce } = JSON.parse(message) as { nonce?: string };
+        const answer = nonce === undefined ? { blobToken: "token", proof: "guess" } : { serverKey, signature: await sign(nonce), nonce };
+        socket.send(JSON.stringify(answer));
+      },
+    },
+  });
+  const laptop = makeDevice({ "Plan.md": "First" }, { serverUrls: [`ws://localhost:${stranger.port}`] });
+
+  startSync(laptop);
+  await waitUntil(() => laptop.statuses.some(({ kind }) => kind === "differentServer"));
+  await stranger.stop(true);
+
+  expect(laptop.statuses.map(({ kind }) => kind)).toContain("differentServer");
+  expect(sentFrames).toEqual([]);
+});

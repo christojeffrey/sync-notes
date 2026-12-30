@@ -16,14 +16,14 @@ bun install
 SYNC_PASSWORD=pick-a-long-password bun run server
 ```
 
-Every device in your Tailscale account can read and change the notes. The password is for [devices without Tailscale](docs/sync-details.md#connect-without-tailscale).
+Every device needs this password, and anyone who has it can read and change the notes. Tailscale lets your devices reach the server away from home. You can also [connect without it](docs/sync-details.md#connect-without-tailscale).
 
 ## Connect a device
 
 1. Run `bun run build:plugin`. It builds the plugin in `packages/plugin`.
 2. Create the folder `.obsidian/plugins/sync-notes/` in your vault. Copy `main.js` and `manifest.json` from the plugin package into it.
 3. Turn on Tailscale, and enable Sync Notes in Obsidian under Community plugins.
-4. In the Sync Notes settings, enter the same vault name on every device.
+4. In the Sync Notes settings, enter the password, and the same vault name on every device.
 5. Click "Add address", choose your server under "From Tailscale", and click Add. On a phone, open the address that the server prints when it starts, and tap "Set up in Obsidian".
 
 Start with the device that has your notes, and use an empty vault on each other device. To sync a second vault, give it another vault name.

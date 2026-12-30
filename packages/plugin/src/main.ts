@@ -3,8 +3,10 @@ import { SETUP_LINK_ACTION } from "@obsidian-collab/protocol";
 import { EditorBindings } from "./editor-binding";
 import { FolderSync } from "./folder-sync";
 import { readSetupLink } from "./relay-finder";
-import { DEFAULT_SETTINGS, PASSWORD_ID, SyncNotesSettingTab, type SyncNotesSettings, readDeviceName } from "./settings";
-import { NOT_SET_UP, type StatusText, describeSyncStatus } from "./status-text";
+import { DEFAULT_SETTINGS, SyncNotesSettingTab, type SyncNotesSettings, readDeviceName } from "./settings";
+import { type StatusText, describeMissingSetup, describeSyncStatus } from "./status-text";
+
+const PASSWORD_ID = "sync-notes-password";
 
 export default class SyncNotesPlugin extends Plugin {
   settings: SyncNotesSettings = { ...DEFAULT_SETTINGS };
@@ -14,7 +16,7 @@ export default class SyncNotesPlugin extends Plugin {
   private isUnloaded = false;
   private syncRestart: Promise<void> = Promise.resolve();
   readonly settingTab = new SyncNotesSettingTab(this.app, this);
-  statusText: StatusText = NOT_SET_UP;
+  statusText: StatusText = describeMissingSetup("", [])!;
   /** Set by the settings tab while it is open, because Obsidian has no status bar on a phone. */
   onStatusChange: () => void = () => {};
 
@@ -40,10 +42,10 @@ export default class SyncNotesPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on("active-leaf-change", refreshEditorBindings));
     this.app.workspace.onLayoutReady(async () => {
       await window.syncNotesStop;
-      if (this.settings.serverUrls.length === 0) {
-        new Notice("Sync Notes: add the address of your server in the settings.");
-      }
       this.startSync();
+      if (this.settings.serverUrls.length === 0) {
+        new Notice("Sync Notes: enter the password and the address of your server in the settings.");
+      }
     });
   }
 
@@ -63,6 +65,15 @@ export default class SyncNotesPlugin extends Plugin {
     await this.syncRestart;
   }
 
+  /** Obsidian keeps it outside the vault, so another sync tool does not copy it. */
+  get password(): string {
+    return this.app.secretStorage.getSecret(PASSWORD_ID) ?? "";
+  }
+
+  savePassword(password: string): void {
+    this.app.secretStorage.setSecret(PASSWORD_ID, password);
+  }
+
   private showSetupLink(relayUrl: string | undefined): void {
     const serverUrl = readSetupLink(relayUrl);
     if (serverUrl === null) {
@@ -78,9 +89,10 @@ export default class SyncNotesPlugin extends Plugin {
     if (this.isUnloaded) {
       return;
     }
-    const password = this.app.secretStorage.getSecret(PASSWORD_ID) ?? "";
-    if (this.settings.serverUrls.length === 0) {
-      this.showStatus(NOT_SET_UP);
+    const { password } = this;
+    const missingSetup = describeMissingSetup(password, this.settings.serverUrls);
+    if (missingSetup !== null) {
+      this.showStatus(missingSetup);
       return;
     }
     const folderSync = new FolderSync({

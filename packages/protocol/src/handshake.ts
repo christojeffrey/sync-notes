@@ -1,10 +1,10 @@
 /**
  * A device and the relay prove who they are before the first doc, as text messages:
- * DeviceHello, ServerHello, then PasswordProof when the relay needs the password, and Welcome.
+ * DeviceHello, ServerHello, PasswordProof and Welcome.
  * The password itself is never sent, because a stranger's computer can answer at a home network address.
  */
 export type DeviceHello = { vaultId: string; nonce: string };
-export type ServerHello = { serverKey: string; signature: string; nonce: string; isPasswordNeeded: boolean };
+export type ServerHello = { serverKey: string; signature: string; nonce: string };
 export type PasswordProof = { proof: string };
 /** `proof` shows that the relay knows the password too. */
 export type Welcome = { blobToken: string; proof: string };
@@ -14,13 +14,10 @@ export type DeviceCredentials = {
   password: string;
   /** The public key of the relay that has the notes, or null to accept any relay. */
   serverKey: string | null;
-  /** True: the relay must prove the password also when it asks for none. Otherwise a stranger's relay is accepted by not asking. */
-  mustServerProvePassword?: boolean;
 };
 
 export type HandshakeResult =
   | { kind: "accepted"; serverKey: string; blobToken: string }
-  | { kind: "passwordNeeded" }
   | { kind: "differentServer" };
 
 const SIGNATURE_ALGORITHM = { name: "ECDSA", hash: "SHA-256" };
@@ -58,27 +55,19 @@ export class DeviceHandshake {
 
   private async answerServerHello(serverHello: ServerHello): Promise<HandshakeResult | null> {
     const { password, serverKey: knownServerKey } = this.credentials;
-    const { serverKey, signature, nonce, isPasswordNeeded } = serverHello;
+    const { serverKey, signature, nonce } = serverHello;
     const isKnownServer = knownServerKey === null || knownServerKey === serverKey;
     if (!isKnownServer || !(await isSignedByServer(serverKey, signature, this.nonce))) {
       return { kind: "differentServer" };
     }
     this.serverHello = serverHello;
-    if (!isPasswordNeeded) {
-      return null;
-    }
-    if (password === "") {
-      return { kind: "passwordNeeded" };
-    }
     const passwordProof: PasswordProof = { proof: await provePassword(password, "device", nonce, serverKey) };
     this.sendMessage(JSON.stringify(passwordProof));
     return null;
   }
 
-  private async readWelcome({ blobToken, proof }: Welcome, { serverKey, isPasswordNeeded }: ServerHello): Promise<HandshakeResult> {
-    const { password, mustServerProvePassword } = this.credentials;
-    const isProofNeeded = isPasswordNeeded || mustServerProvePassword === true;
-    if (isProofNeeded && proof !== (await provePassword(password, "server", this.nonce, serverKey))) {
+  private async readWelcome({ blobToken, proof }: Welcome, { serverKey }: ServerHello): Promise<HandshakeResult> {
+    if (proof !== (await provePassword(this.credentials.password, "server", this.nonce, serverKey))) {
       return { kind: "differentServer" };
     }
     return { kind: "accepted", serverKey, blobToken };

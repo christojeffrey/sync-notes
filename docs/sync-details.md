@@ -4,7 +4,7 @@ This page has the rarer cases of Sync Notes. The [README](../README.md) has the 
 
 ## Connect without Tailscale
 
-Add the server's address, such as `192.168.1.20`, in the Sync Notes settings. The plugin asks for the password when the server needs it. Anyone who has the password can read and change all notes.
+Add the server's address, such as `192.168.1.20`, in the Sync Notes settings.
 
 Outside your home network, use a `wss://` address, because the notes are not encrypted on the way without it. On a VPS, put Caddy or nginx in front of the server for TLS.
 
@@ -48,7 +48,9 @@ Turn on "Download only" in "More options" before you add an address on a device 
 
 ## The plugin refuses to connect
 
-A device can lose its sync state, for example when its browser storage is cleared or the vault is copied to another device. The plugin then refuses to connect while the folder has files, because it would duplicate every note. It also refuses when you change the vault name to one that already has notes on the server, or when you move to a server with other notes.
+A device can lose its sync state, for example when its browser storage is cleared or the vault is copied to another device. The plugin then refuses to connect while the folder has files, because it would duplicate every note.
+
+It also refuses when the new vault name already has notes on the server. The same holds when you move to a server with other notes.
 
 Move the files to another place, connect, and copy back what is missing.
 
@@ -62,16 +64,8 @@ All addresses must lead to the same server. The plugin remembers the server's ke
 
 ## Security
 
-The server asks Tailscale which account a connecting device belongs to. This needs MagicDNS, which is on by default in Tailscale. Delete a lost device in the Tailscale admin console.
+The plugin never sends the password. The device and the server each prove that they know it. Choose a long password, because a computer that answers in place of your server can try to guess it.
 
-These devices still need the password:
-
-- the server's own computer, for example for the headless client
-- a device with a Tailscale tag
-- a device that another person shares with you
-
-The plugin never sends the password. The device and the server each prove that they know it. When you add the first address and the server asks for no password, the plugin trusts the server that answers, so turn Tailscale on first.
-
-The server refuses websites, so a page that is open on one of your devices cannot read your notes.
+When you lose a device, start the server with a new password and enter it on your other devices.
 
 Obsidian keeps the password in its secret storage and not in the vault, so a vault sync tool does not copy it.

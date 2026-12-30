@@ -23,7 +23,6 @@ import { BlobStore, isBlobHash } from "./blob-store";
 import { DocUpdateStore } from "./doc-update-store";
 import { ServerIdentity } from "./server-identity";
 import { renderSetupPage } from "./setup-page";
-import { isSentByWebsite } from "./trusted-request";
 
 const BLOB_PATH_PREFIX = "/blobs/";
 const MISSING_BLOBS_PATH = "/blobs/missing";
@@ -37,8 +36,6 @@ const NOT_STORED_CLOSE_CODE = 1011;
 const SLOW_DEVICE_CLOSE_CODE = 1013;
 
 type SocketState = {
-  /** True when Tailscale vouches for the device, so it needs no password. */
-  isTrusted: boolean;
   nonce: string;
   hello: DeviceHello | null;
   isAuthenticated: boolean;
@@ -63,11 +60,9 @@ export type SyncServerOptions = {
   password: string;
   database: Database;
   blobFolderPath: string;
-  /** Tells which devices may sync without the password, by the IP address that they connect from. */
-  isTrustedDevice: (ipAddress: string) => Promise<boolean>;
 };
 
-export function startSyncServer({ port, password, database, blobFolderPath, isTrustedDevice }: SyncServerOptions): Server<SocketState> {
+export function startSyncServer({ port, password, database, blobFolderPath }: SyncServerOptions): Server<SocketState> {
   const docUpdateStore = new DocUpdateStore(database);
   const blobStore = new BlobStore(blobFolderPath);
   const rooms = new Map<string, Room>();
@@ -207,16 +202,13 @@ export function startSyncServer({ port, password, database, blobFolderPath, isTr
       socket.close(NO_HANDSHAKE_CLOSE_CODE, "no handshake");
       return;
     }
-    const { hello, isTrusted, nonce } = socket.data;
+    const { hello, nonce } = socket.data;
     if (hello === null) {
       const newHello = readDeviceHello(message);
       socket.data.hello = newHello;
       const { serverKey, sign } = await serverIdentity;
       const signature = await sign(newHello.nonce);
-      socket.send(JSON.stringify({ serverKey, signature, nonce, isPasswordNeeded: !isTrusted }));
-      if (isTrusted) {
-        await welcomeDevice(socket, newHello.nonce);
-      }
+      socket.send(JSON.stringify({ serverKey, signature, nonce }));
       return;
     }
     const { serverKey } = await serverIdentity;
@@ -226,12 +218,11 @@ export function startSyncServer({ port, password, database, blobFolderPath, isTr
       socket.close(WRONG_PASSWORD_CLOSE_CODE, "wrong password");
       return;
     }
-    await welcomeDevice(socket, hello.nonce);
+    const serverProof = await provePassword(password, "server", hello.nonce, serverKey);
+    welcomeDevice(socket, serverProof);
   }
 
-  async function welcomeDevice(socket: SyncSocket, deviceNonce: string): Promise<void> {
-    const { serverKey } = await serverIdentity;
-    const proof = await provePassword(password, "server", deviceNonce, serverKey);
+  function welcomeDevice(socket: SyncSocket, proof: string): void {
     if (socket.readyState !== WebSocket.OPEN) {
       return;
     }
@@ -266,10 +257,6 @@ export function startSyncServer({ port, password, database, blobFolderPath, isTr
     }
   }
 
-  async function isTrustedRequest(request: Request, ipAddress: string): Promise<boolean> {
-    return !isSentByWebsite(request) && (await isTrustedDevice(ipAddress));
-  }
-
   async function answerBlobRequest(request: Request, pathname: string): Promise<Response> {
     const sentToken = request.headers.get("Authorization")?.replace(/^Bearer /, "") ?? "";
     if (!blobTokens.has(sentToken)) {
@@ -302,10 +289,7 @@ export function startSyncServer({ port, password, database, blobFolderPath, isTr
     return Response.json(await blobStore.findMissingHashes(hashes));
   }
 
-  async function answerPageRequest(request: Request, pathname: string, ipAddress: string): Promise<Response> {
-    if (!(await isTrustedRequest(request, ipAddress))) {
-      return new Response("Open this page through Tailscale, on another device of the account that the server uses.", { status: 403 });
-    }
+  function answerPageRequest(request: Request, pathname: string): Response {
     if (pathname === RELAY_CHECK_PATH) {
       return new Response(RELAY_ANSWER);
     }
@@ -319,21 +303,18 @@ export function startSyncServer({ port, password, database, blobFolderPath, isTr
     port,
     async fetch(request, server) {
       const { pathname } = new URL(request.url);
-      const ipAddress = readIpAddress(server, request);
       if (pathname.startsWith(BLOB_PATH_PREFIX)) {
         return answerBlobRequest(request, pathname);
       }
       if (request.headers.get("Upgrade") === null) {
-        return answerPageRequest(request, pathname, ipAddress);
+        return answerPageRequest(request, pathname);
       }
       if (request.headers.get("Sec-WebSocket-Protocol") !== SYNC_SUBPROTOCOL) {
         return new Response("This client is outdated. Update it to the version of the server.", { status: 426 });
       }
-      const isTrusted = await isTrustedRequest(request, ipAddress);
       const upgraded = server.upgrade(request, {
         headers: { "Sec-WebSocket-Protocol": SYNC_SUBPROTOCOL },
         data: {
-          isTrusted,
           nonce: makeNonce(),
           hello: null,
           isAuthenticated: false,
@@ -369,10 +350,6 @@ function sendFrame(socket: SyncSocket, frame: Uint8Array): void {
 }
 
 /** A server that listens on IPv6 sees an IPv4 address as "::ffff:100.64.0.1". */
-function readIpAddress(server: Server<SocketState>, request: Request): string {
-  return server.requestIP(request)?.address.replace(/^::ffff:/, "") ?? "";
-}
-
 /** A doc name never holds a slash, so two vaults cannot get the same doc id. */
 function toDocId(socket: SyncSocket, docName: string): string {
   return `${socket.data.hello!.vaultId}/${docName}`;

@@ -10,7 +10,15 @@ export type StatusText = {
   canRetry: boolean;
 };
 
-export const NOT_SET_UP: StatusText = { title: "Not connected", detail: "Add an address to start.", connectedServerUrl: null, canRetry: false };
+/** Returns null when nothing is missing. */
+export function describeMissingSetup(password: string, serverUrls: string[]): StatusText | null {
+  const hasAddress = serverUrls.length > 0;
+  if (password !== "" && hasAddress) {
+    return null;
+  }
+  const missingAddress = password === "" ? "Enter the password and add an address." : "Add an address.";
+  return describeProblem(hasAddress ? "Enter the password." : missingAddress);
+}
 
 export function describeSyncStatus(status: SyncStatus, vaultName: string): StatusText {
   switch (status.kind) {
@@ -27,9 +35,7 @@ export function describeSyncStatus(status: SyncStatus, vaultName: string): Statu
     case "offline":
       return describeFailure("No server answers. Check that the server and Tailscale are on.");
     case "wrongPassword":
-      return describeFailure("The password is wrong. Remove the address and add it again.");
-    case "passwordNeeded":
-      return describeFailure("The server needs a password. Turn Tailscale on, or remove the address and add it again.");
+      return describeProblem("The password is wrong.");
     case "differentServer":
       return describeFailure("The address leads to another server than the one that has your notes.");
     case "stopped":
@@ -43,6 +49,11 @@ function describeConnection(title: string, detail: string, connectedServerUrl: s
   return { title, detail, connectedServerUrl, canRetry: false };
 }
 
+/** For a problem that the person solves in the settings, which starts a new try. */
+function describeProblem(detail: string): StatusText {
+  return { title: "Not connected", detail, connectedServerUrl: null, canRetry: false };
+}
+
 function describeFailure(detail: string): StatusText {
-  return { title: "Not connected", detail, connectedServerUrl: null, canRetry: true };
+  return { ...describeProblem(detail), canRetry: true };
 }

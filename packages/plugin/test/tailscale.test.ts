@@ -1,12 +1,11 @@
 import { expect, spyOn, test } from "bun:test";
 import type { App, PluginManifest } from "obsidian";
-import { SyncNotesPlugin, findRelayUrls, makeDevice, relayTrust, shareFiles, startSync, useTestRelay, waitForDevice, waitUntil } from "./devices";
+import { SyncNotesPlugin, findRelayUrls, useTestRelay } from "./devices";
 import { Notice } from "./fake-obsidian";
 
 useTestRelay();
 
 const OWN_USER = 1;
-const files = { "Plan.md": "The plan", "photo.png": "pixels" };
 
 function makePlugin(): { plugin: InstanceType<typeof SyncNotesPlugin>; openedTabs: string[] } {
   const openedTabs: string[] = [];
@@ -24,30 +23,6 @@ function openSetupLink(plugin: InstanceType<typeof SyncNotesPlugin>, relay: stri
   const { protocolHandlers } = plugin as unknown as { protocolHandlers: Map<string, (parameters: { relay: string }) => void> };
   protocolHandlers.get("sync-notes-setup")!({ relay });
 }
-
-test("a device that the relay trusts gets notes and attachments without a password", async () => {
-  await shareFiles(files);
-  relayTrust.isDeviceTrusted = true;
-  const phone = makeDevice();
-  phone.password = "";
-
-  startSync(phone);
-
-  await waitForDevice(phone, files);
-});
-
-test("a device without a password connects by itself when the relay starts to trust it", async () => {
-  await shareFiles(files);
-  const phone = makeDevice();
-  phone.password = "";
-  startSync(phone);
-  await waitUntil(() => phone.statuses.some(({ kind }) => kind === "passwordNeeded"));
-  expect(phone.vault.contents.size).toBe(0);
-
-  relayTrust.isDeviceTrusted = true;
-
-  await waitForDevice(phone, files);
-});
 
 test("only an online device of the same account that answers as a relay is found", async () => {
   const askedHosts: string[] = [];

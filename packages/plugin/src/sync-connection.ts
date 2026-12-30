@@ -29,8 +29,6 @@ export type ConnectionStatus =
   | { kind: "connected"; serverUrl: string; blobToken: string }
   | { kind: "offline" }
   | { kind: "wrongPassword" }
-  /** The relay does not know this device through Tailscale, and the device has no password. */
-  | { kind: "passwordNeeded" }
   | { kind: "differentServer" }
   | { kind: "stopped" };
 
@@ -118,7 +116,7 @@ export class SyncConnection {
         return;
       }
       const isPasswordWrong = event.code === WRONG_PASSWORD_CLOSE_CODE;
-      // A refusal can end by itself, for example when Tailscale starts on the relay, so this device keeps trying.
+      // A refusal can end by itself, for example when the relay gets the right password, so this device keeps trying.
       this.events.onStatusChange({ kind: isPasswordWrong ? "wrongPassword" : (refusal ?? "offline") });
       this.serverUrlIndex = this.isAccepted ? 0 : (this.serverUrlIndex + 1) % this.serverUrls.length;
       this.isAccepted = false;
