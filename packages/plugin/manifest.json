@@ -3,7 +3,7 @@
   "name": "Sync Notes",
   "version": "0.1.0",
   "minAppVersion": "1.11.4",
-  "description": "Live sync of one vault folder between your devices through your own relay server.",
+  "description": "Syncs your notes between your devices through your own server.",
   "author": "Christopher Jeffrey",
   "isDesktopOnly": false
 }

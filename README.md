@@ -1,30 +1,32 @@
 # Sync Notes
 
-Sync Notes is a plugin that syncs your Obsidian notes between your devices. The notes go through a relay, a small server that runs on a computer of yours that is always on.
+Sync Notes is a plugin that syncs your Obsidian notes between your devices. The notes go through a small server that runs on a computer of yours that is always on.
 
 You can edit on every device, also offline. A deleted note stays in the `.trash` folder of your other devices.
 
-## Start the relay
+## Start the server
 
-Install [Bun](https://bun.sh) and [Tailscale](https://tailscale.com) on the relay's computer, then run:
+Install [Bun](https://bun.sh) and [Tailscale](https://tailscale.com) on the server's computer, then run:
 
 ```bash
 bun install
 ```
 
 ```bash
-SYNC_SECRET=pick-a-long-secret bun run server
+SYNC_PASSWORD=pick-a-long-password bun run server
 ```
 
-Every device in your Tailscale account can read and change the notes. The secret is for [devices without Tailscale](docs/sync-details.md#connect-without-tailscale).
+Every device needs this password, and anyone who has it can read and change the notes. Tailscale lets your devices reach the server away from home. You can also [connect without it](docs/sync-details.md#connect-without-tailscale).
 
 ## Connect a device
 
 1. Run `bun run build:plugin`. It builds the plugin in `packages/plugin`.
 2. Create the folder `.obsidian/plugins/sync-notes/` in your vault. Copy `main.js` and `manifest.json` from the plugin package into it.
 3. Turn on Tailscale, and enable Sync Notes in Obsidian under Community plugins.
-4. On a computer, open the Sync Notes settings. The plugin finds the relay by itself. On a phone, open the address that the relay prints when it starts, and tap "Set up in Obsidian".
-5. Click Connect. Start with the device that has your notes, and use an empty vault on each other device.
+4. In the Sync Notes settings, enter the password, and the same vault name on every device.
+5. Click "Add address", choose your server under "From Tailscale", and click Add. On a phone, open the address that the server prints when it starts, and tap "Set up in Obsidian".
+
+Start with the device that has your notes, and use an empty vault on each other device. To sync a second vault, give it another vault name.
 
 ## More
 

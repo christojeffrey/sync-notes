@@ -158,7 +158,6 @@ test("a device whose local sync state is gone is refused and duplicates nothing"
   await closeApp(phone);
   // Obsidian gives a copied vault a new id, so the copy has no local database.
   phone.vault.appId = crypto.randomUUID();
-  phone.settings.hasJoined = true;
 
   startSync(phone);
   await waitUntil(() => phone.statuses.at(-1)?.kind === "joinRefused");

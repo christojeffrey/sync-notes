@@ -28,7 +28,11 @@ export class RelayProxy {
           relaySocket.binaryType = "arraybuffer";
           socket.data.relaySocket = relaySocket;
           relaySocket.onopen = () => socket.data.unsentFrames.splice(0).forEach((frame) => relaySocket.send(frame));
-          relaySocket.onmessage = ({ data }: MessageEvent<ArrayBuffer>) => {
+          relaySocket.onmessage = ({ data }: MessageEvent<string | ArrayBuffer>) => {
+            if (typeof data === "string") {
+              socket.send(data);
+              return;
+            }
             const frame = new Uint8Array(data);
             if (this.isDead || this.isFrameHeld(decodeFrame(frame).docName)) {
               socket.data.heldFrames.push(frame);

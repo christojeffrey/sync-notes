@@ -1,9 +1,9 @@
 /** Reads and writes attachments on the relay, which serves them over HTTP on the host and port of its WebSocket. */
 export class BlobClient {
-  constructor(
-    private readonly serverUrl: string,
-    private readonly secret: string,
-  ) {}
+  /** The relay gives a new token to each connection. */
+  blobToken = "";
+
+  constructor(private readonly serverUrl: string) {}
 
   async uploadBlob(hash: string, bytes: Uint8Array<ArrayBuffer>): Promise<void> {
     await this.request(hash, { method: "PUT", body: bytes });
@@ -13,7 +13,7 @@ export class BlobClient {
     const response = await this.request(hash, { method: "GET" });
     const bytes = new Uint8Array(await response.arrayBuffer());
     if (hashBytes(bytes) !== hash) {
-      throw new Error(`The relay sent bytes that do not match the hash ${hash}`);
+      throw new Error(`The server sent bytes that do not match the hash ${hash}`);
     }
     return bytes;
   }
@@ -28,9 +28,9 @@ export class BlobClient {
     const blobUrl = new URL(this.serverUrl);
     blobUrl.protocol = blobUrl.protocol === "wss:" ? "https:" : "http:";
     blobUrl.pathname = `/blobs/${blobName}`;
-    const response = await fetch(blobUrl, { ...init, headers: { Authorization: `Bearer ${this.secret}` } });
+    const response = await fetch(blobUrl, { ...init, headers: { Authorization: `Bearer ${this.blobToken}` } });
     if (!response.ok) {
-      throw new Error(`The relay answered ${response.status} for the blob ${blobName}`);
+      throw new Error(`The server answered ${response.status} for the blob ${blobName}`);
     }
     return response;
   }

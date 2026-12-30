@@ -19,7 +19,7 @@ for (const devVault of devVaults) {
   symlinkSync(join(pluginPath, "main.js"), join(installedPluginPath, "main.js"));
   symlinkSync(join(pluginPath, "manifest.json"), join(installedPluginPath, "manifest.json"));
   writeFileSync(join(vaultPath, ".obsidian/community-plugins.json"), JSON.stringify(["sync-notes"]));
-  const pluginSettings = { serverUrls: ["ws://localhost:8787"], deviceName: devVault.deviceName, folderPath: "Shared", hasJoined: false };
+  const pluginSettings = { vaultName: "Dev", deviceName: devVault.deviceName, folderPath: "Shared" };
   writeFileSync(join(installedPluginPath, "data.json"), JSON.stringify(pluginSettings, null, 2));
   if (devVault.welcomeNote !== null) {
     mkdirSync(join(vaultPath, "Shared"));

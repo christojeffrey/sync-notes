@@ -2,6 +2,7 @@ import * as Y from "yjs";
 import { FOLDER_DOC_NAME, getAttachmentHashes, getFilePaths, isNotePath } from "@obsidian-collab/protocol";
 import { SyncConnection, type SyncConnectionEvents } from "@obsidian-collab/plugin/src/sync-connection";
 import { isSyncablePath } from "./local-folder";
+import type { BlobClient } from "./blob-client";
 import type { ProblemLog } from "./problem-log";
 import type { SyncedFileStore } from "./synced-file-store";
 
@@ -9,8 +10,10 @@ const ANSWER_TIMEOUT_MILLIS = 30_000;
 
 export type RelayDocsOptions = {
   serverUrl: string;
-  secret: string;
+  vaultName: string;
+  password: string;
   isDownloadOnly: boolean;
+  blobClient: BlobClient;
   syncedFileStore: SyncedFileStore;
   problemLog: ProblemLog;
   log: (message: string) => void;
@@ -28,7 +31,7 @@ export class RelayDocs {
   private isFolderStateSaved = false;
   /** When this device last asked the relay for each note. */
   private readonly requestMillisByNoteId = new Map<string, number>();
-  isSecretWrong = false;
+  isPasswordWrong = false;
   /** Null while this device is not connected. */
   connectionId: string | null = null;
   /** Called when the next pass may have work from the relay. */
@@ -45,13 +48,14 @@ export class RelayDocs {
         this.connectionId = null;
         if (status.kind === "connected") {
           this.connectionId = crypto.randomUUID();
+          options.blobClient.blobToken = status.blobToken;
           this.noteDocs.forEach((_noteDoc, fileId) => this.requestMillisByNoteId.set(fileId, Date.now()));
         }
         if (status.kind === "offline") {
           this.receivedDocNames.clear();
         }
-        this.isSecretWrong = status.kind === "wrongSecret";
-        if (this.isSecretWrong) {
+        this.isPasswordWrong = status.kind === "wrongPassword";
+        if (this.isPasswordWrong) {
           this.onDocChange();
         }
         if (status.kind !== "connecting") {
@@ -59,7 +63,9 @@ export class RelayDocs {
         }
       },
     };
-    this.connection = new SyncConnection([options.serverUrl], options.secret, events, direction);
+    // The relay proves that it knows the password, so this client does not need its key.
+    const credentials = { vaultName: options.vaultName, password: options.password, serverKey: null };
+    this.connection = new SyncConnection([options.serverUrl], credentials, events, direction);
   }
 
   start(): void {
@@ -181,7 +187,7 @@ export class RelayDocs {
       const path = filePaths.get(fileId);
       const isOverdue = Date.now() - requestMillis >= ANSWER_TIMEOUT_MILLIS;
       if (path !== undefined && isOverdue && !this.receivedDocNames.has(fileId)) {
-        this.options.problemLog.logProblem(`Waiting for ${path}: the relay does not send this note, see the log of the relay`);
+        this.options.problemLog.logProblem(`Waiting for ${path}: the server does not send this note, see the log of the server`);
       }
     }
   }

@@ -34,18 +34,19 @@ export type SyncedDocsOptions = {
 /** The folder doc and the note docs, which hold what all devices agree on. IndexedDB keeps them between sessions. */
 export class SyncedDocs {
   readonly folderDoc = new Y.Doc();
-  private readonly folderPersistence: IndexeddbPersistence;
+  /** Null until load. */
+  private folderPersistence: IndexeddbPersistence | null = null;
   private readonly noteDocs = new Map<string, NoteDoc>();
   /** The notes whose state the relay has not sent since this device connected. */
   private readonly unsyncedNoteIds = new Set<string>();
   private isFolderDocReceived = false;
 
   constructor(private readonly options: SyncedDocsOptions) {
-    this.folderPersistence = new IndexeddbPersistence(options.toLocalDatabaseName(FOLDER_DOC_NAME), this.folderDoc);
     options.connection.addDoc(FOLDER_DOC_NAME, this.folderDoc);
   }
 
   async load(): Promise<void> {
+    this.folderPersistence = new IndexeddbPersistence(this.options.toLocalDatabaseName(FOLDER_DOC_NAME), this.folderDoc);
     await this.folderPersistence.whenSynced;
     const noteFileIds = [...this.listFilePaths()].filter(([, path]) => isNotePath(path)).map(([fileId]) => fileId);
     const loadedNoteDocs = noteFileIds.map((fileId) => this.loadNoteDoc(fileId));
@@ -58,7 +59,7 @@ export class SyncedDocs {
       void noteDoc.persistence.destroy();
       noteDoc.doc.destroy();
     }
-    void this.folderPersistence.destroy();
+    void this.folderPersistence?.destroy();
   }
 
   listFilePaths(): Map<string, string> {
@@ -193,7 +194,7 @@ export class SyncedDocs {
 
   async changeFolder(change: (folderDoc: Y.Doc) => void): Promise<void> {
     change(this.folderDoc);
-    await waitUntilStored(this.folderPersistence);
+    await waitUntilStored(this.folderPersistence!);
   }
 
   isOpenInEditor(fileId: string): boolean {

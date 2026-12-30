@@ -143,7 +143,7 @@ export class LocalChangeSender {
       return;
     }
     await blobClient.uploadBlob(hash, bytes);
-    log(`Sent again, because the relay had lost it: ${path}`);
+    log(`Sent again, because the server had lost it: ${path}`);
   }
 
   private isBlocked(path: string): boolean {

@@ -11,7 +11,7 @@ import {
   isWholeFolderLost,
   renameFile,
 } from "@obsidian-collab/protocol";
-import { hashBytes, uploadBlob } from "./blob-transfer";
+import { type BlobTransfer, hashBytes } from "./blob-transfer";
 import type { LocalFile, LocalFileRecords } from "./local-file-records";
 import type { LocalFolder } from "./local-folder";
 import type { SyncedDocs } from "./synced-docs";
@@ -29,7 +29,7 @@ export type LocalChangeSenderOptions = {
   localFileRecords: LocalFileRecords;
   syncedDocs: SyncedDocs;
   diskQueue: WorkQueue;
-  secret: string;
+  blobTransfer: BlobTransfer;
   onUploadWaiting: () => void;
   /** Called when no synced file is on the disk any more. New files wait until sendDeletes found out why. */
   onFilesGone: () => void;
@@ -236,13 +236,13 @@ export class LocalChangeSender {
   }
 
   /** Uploads before it changes the folder doc, so another device never sees a hash that the relay does not have. */
-  async uploadAttachment(path: string, serverUrl: string): Promise<void> {
-    const { diskQueue, secret } = this.options;
+  async uploadAttachment(path: string): Promise<void> {
+    const { diskQueue, blobTransfer } = this.options;
     const attachment = await diskQueue.run(() => this.readAttachmentToSend(path));
     if (attachment === null) {
       return;
     }
-    await uploadBlob(serverUrl, secret, attachment.hash, attachment.bytes);
+    await blobTransfer.uploadBlob(attachment.hash, attachment.bytes);
     await diskQueue.run(() => this.addUploadedAttachment(path, attachment.hash));
   }
 

@@ -28,7 +28,8 @@ import { SyncedFileStore } from "./synced-file-store";
 
 Object.assign(globalThis, { window: globalThis });
 
-const SECRET = "test-secret";
+const VAULT_NAME = "test";
+const PASSWORD = "test-password";
 const cleanups: (() => unknown)[] = [];
 const FOUR_NOTES = { "1.md": "1", "2.md": "2", "3.md": "3", "4.md": "4" };
 
@@ -45,12 +46,12 @@ type Relay = {
   writeDoc: (docName: string, change: (doc: Y.Doc) => void) => void;
 };
 
-function startRelay(database = new Database(":memory:")): Relay {
-  const server = startSyncServer({ port: 0, secret: SECRET, database, blobFolderPath: makeFolder(), isTrustedDevice: async () => false });
+function startRelay(database = new Database(":memory:"), password = PASSWORD): Relay {
+  const server = startSyncServer({ port: 0, password, database, blobFolderPath: makeFolder() });
   cleanups.push(() => server.stop(true));
   const readDoc = (docName: string) => {
     const doc = new Y.Doc();
-    const rows = database.query<{ update: Uint8Array }, [string]>('SELECT "update" FROM doc_updates WHERE doc_id = ? ORDER BY seq').all(docName);
+    const rows = database.query<{ update: Uint8Array }, [string]>('SELECT "update" FROM doc_updates WHERE doc_id = ? ORDER BY seq').all(`${VAULT_NAME}/${docName}`);
     rows.forEach((row) => Y.applyUpdate(doc, row.update));
     return doc;
   };
@@ -63,7 +64,7 @@ function startRelay(database = new Database(":memory:")): Relay {
     writeDoc: (docName, change) => {
       const doc = readDoc(docName);
       change(doc);
-      database.run('INSERT INTO doc_updates (doc_id, "update") VALUES (?, ?)', [docName, Y.encodeStateAsUpdate(doc)]);
+      database.run('INSERT INTO doc_updates (doc_id, "update") VALUES (?, ?)', [`${VAULT_NAME}/${docName}`, Y.encodeStateAsUpdate(doc)]);
     },
   };
 }
@@ -86,10 +87,11 @@ class TestDevice {
   private makeFolderMirror(): FolderMirror {
     this.folderMirror = new FolderMirror({
       serverUrl: this.relay.serverUrl,
-      secret: SECRET,
+      vaultName: VAULT_NAME,
+      password: PASSWORD,
       localFolder: new LocalFolder(this.folderPath),
       syncedFileStore: new SyncedFileStore(this.stateDatabase),
-      blobClient: new BlobClient(this.relay.serverUrl, SECRET),
+      blobClient: new BlobClient(this.relay.serverUrl),
       isDownloadOnly: this.isDownloadOnly,
       log: (message) => this.logs.push(message),
     });
@@ -164,7 +166,7 @@ class RemoteDevice {
   private readonly connection: SyncConnection;
 
   constructor(relay: Relay) {
-    this.connection = new SyncConnection([relay.serverUrl], SECRET, {
+    this.connection = new SyncConnection([relay.serverUrl], { vaultName: VAULT_NAME, password: PASSWORD, serverKey: null }, {
       onDocSynced: (docName) => this.receivedDocNames.add(docName),
       onStatusChange: () => {},
     });
@@ -546,7 +548,7 @@ test("a new note reaches the relay with its text before its path", async () => {
 
   const [fileId] = getFilePaths(relay.readDoc("folder")).keys();
   const firstRowOfDoc = (docName: string) =>
-    relay.database.query<{ seq: number }, [string]>("SELECT MIN(seq) AS seq FROM doc_updates WHERE doc_id = ?").get(docName)!.seq;
+    relay.database.query<{ seq: number }, [string]>("SELECT MIN(seq) AS seq FROM doc_updates WHERE doc_id = ?").get(`${VAULT_NAME}/${docName}`)!.seq;
   expect(firstRowOfDoc(fileId!)).toBeLessThan(firstRowOfDoc("folder"));
 });
 
@@ -636,7 +638,7 @@ test("a note that is damaged on the relay does not hold back the other notes", a
   pi.stop();
   await waitForRelay();
   const damagedFileId = findFileId(relay.readDoc("folder"), "damaged.md")!;
-  relay.database.run('UPDATE doc_updates SET "update" = ? WHERE doc_id = ?', [new Uint8Array([1, 1, 5]), damagedFileId]);
+  relay.database.run('UPDATE doc_updates SET "update" = ? WHERE doc_id = ?', [new Uint8Array([1, 1, 5]), `${VAULT_NAME}/${damagedFileId}`]);
 
   pi.write("note.md", "text from pi");
   pi.start();
@@ -777,6 +779,22 @@ test("the loop sends and receives changes that the watcher and the relay report"
 
   await waitFor(() => mac.list().join() === "edit.md,new/deep/note.md,renamed/move.md" && mac.read("edit.md") === "one changed");
 }, 20000);
+
+test("a server with another password gets no notes, and the right server gets them later", async () => {
+  const strangerRelay = startRelay(undefined, "another-password");
+  const pi = new TestDevice(strangerRelay);
+  pi.write("Secret.md", "secret");
+  pi.start();
+  await waitFor(() => pi.logs.includes("Connection: wrongPassword"));
+  expect(getFilePaths(strangerRelay.readDoc("folder")).size).toBe(0);
+  pi.stop();
+
+  pi.relay = startRelay();
+  pi.start();
+  await pi.sync();
+
+  expect([...getFilePaths(pi.relay.readDoc("folder")).values()]).toEqual(["Secret.md"]);
+});
 
 async function waitFor(condition: () => boolean | Promise<boolean>): Promise<void> {
   for (let attempt = 0; attempt < 750; attempt++) {

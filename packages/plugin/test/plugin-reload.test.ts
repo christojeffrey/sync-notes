@@ -1,6 +1,6 @@
-import { test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { App, PluginManifest } from "obsidian";
-import { SyncNotesPlugin, type Device, makeDevice, SECRET, shareFiles, useTestRelay, waitForAll, waitUntil } from "./devices";
+import { SyncNotesPlugin, type Device, makeDevice, PASSWORD, readRelay, readServerKey, shareFiles, useTestRelay, waitForAll, waitUntil } from "./devices";
 
 useTestRelay();
 
@@ -10,7 +10,7 @@ function makeApp({ vault }: Device): App {
   return {
     ...vault.app,
     vault,
-    secretStorage: { getSecret: () => SECRET },
+    secretStorage: { getSecret: () => PASSWORD },
     workspace: { on: () => ({}), onLayoutReady: (startSync: () => void) => startSync(), getLeavesOfType: () => [] },
   } as unknown as App;
 }
@@ -34,6 +34,7 @@ test("a plugin that is updated while it writes a note finishes the write before 
     await createNote(path, text);
   };
   const app = makeApp(phone);
+  phone.settings.serverKey = await readServerKey(phone.settings.serverUrls[0]!);
   const oldPlugin = await loadPlugin(phone, app);
   await waitUntil(() => phone.vault.contents.size === 1);
 
@@ -42,5 +43,17 @@ test("a plugin that is updated while it writes a note finishes the write before 
 
   await waitForAll([laptop, phone], notes);
   newPlugin.onunload();
+  await window.syncNotesStop;
+});
+
+test("an address from an older version, which has no server key, is not used", async () => {
+  const laptop = makeDevice({ "Plan.md": "The plan" });
+
+  const plugin = await loadPlugin(laptop, makeApp(laptop));
+  await Bun.sleep(300);
+
+  expect(plugin.settings.serverUrls).toEqual([]);
+  expect(readRelay()).toEqual({});
+  plugin.onunload();
   await window.syncNotesStop;
 });

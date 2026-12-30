@@ -10,7 +10,8 @@ import type { SyncedFileStore } from "./synced-file-store";
 
 export type FolderMirrorOptions = {
   serverUrl: string;
-  secret: string;
+  vaultName: string;
+  password: string;
   localFolder: LocalFolder;
   syncedFileStore: SyncedFileStore;
   blobClient: BlobClient;
@@ -19,7 +20,7 @@ export type FolderMirrorOptions = {
   log: (message: string) => void;
 };
 
-export class WrongSecretError extends Error {}
+export class WrongPasswordError extends Error {}
 
 /**
  * Keeps a folder on disk equal to the folder doc, the note docs and the relay's blobs, without Obsidian.
@@ -72,8 +73,8 @@ export class FolderMirror {
    */
   async syncOnce(isDiskScanned: boolean): Promise<boolean> {
     const { relayDocs, localChangeSender, remoteChangeApplier } = this;
-    if (relayDocs.isSecretWrong) {
-      throw new WrongSecretError("The relay refused the secret.");
+    if (relayDocs.isPasswordWrong) {
+      throw new WrongPasswordError("The server refused the password.");
     }
     if (!relayDocs.isFolderReceived) {
       return false;

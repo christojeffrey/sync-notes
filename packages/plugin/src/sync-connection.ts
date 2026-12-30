@@ -2,9 +2,12 @@ import type { Awareness } from "y-protocols/awareness";
 import { applyAwarenessUpdate } from "y-protocols/awareness";
 import type * as Y from "yjs";
 import {
+  type DeviceCredentials,
+  DeviceHandshake,
+  type HandshakeResult,
   MAX_FRAME_BYTES,
   SYNC_SUBPROTOCOL,
-  WRONG_SECRET_CLOSE_CODE,
+  WRONG_PASSWORD_CLOSE_CODE,
   applySyncFrame,
   decodeFrame,
   encodeAwarenessFrame,
@@ -17,15 +20,16 @@ const LONGEST_RECONNECT_DELAY_MILLIS = 30000;
 // An unreachable address, such as a Tailscale IP while Tailscale is off, can take over a minute to fail by itself.
 const CONNECT_TIMEOUT_MILLIS = 5000;
 
+type HandshakeRefusal = Exclude<HandshakeResult["kind"], "accepted">;
 type AwarenessChange = { added: number[]; updated: number[]; removed: number[] };
 
 export type ConnectionStatus =
   | { kind: "connecting"; serverUrl: string }
-  | { kind: "connected"; serverUrl: string }
+  /** The blob token lets this device store and read attachments. */
+  | { kind: "connected"; serverUrl: string; blobToken: string }
   | { kind: "offline" }
-  | { kind: "wrongSecret" }
-  /** The relay does not know this device through Tailscale, and the device has no secret. */
-  | { kind: "notAllowed" }
+  | { kind: "wrongPassword" }
+  | { kind: "differentServer" }
   | { kind: "stopped" };
 
 export type SyncConnectionEvents = {
@@ -55,6 +59,8 @@ export class SyncConnection {
   private connectTimer: number | null = null;
   private serverUrlIndex = 0;
   private isStopped = false;
+  /** The relay accepts docs only after the handshake. */
+  private isAccepted = false;
   private readonly docs = new Map<string, Y.Doc>();
   private readonly awarenessByDocName = new Map<string, Awareness>();
   private readonly progressByDocName = new Map<string, DocProgress>();
@@ -62,9 +68,9 @@ export class SyncConnection {
   private readonly awarenessListeners = new Map<string, (change: AwarenessChange, origin: unknown) => void>();
 
   constructor(
-    /** Tried in order: each lost or failed connection moves to the next URL. */
+    /** The first one that works is used. A failed connection moves to the next one, and a lost connection starts at the first again. */
     private readonly serverUrls: string[],
-    private readonly secret: string,
+    private readonly credentials: DeviceCredentials,
     private readonly events: SyncConnectionEvents,
     private readonly direction: SyncDirection = "sendAndReceive",
   ) {}
@@ -74,27 +80,33 @@ export class SyncConnection {
     const serverUrl = this.serverUrls[this.serverUrlIndex]!;
     const socket = new WebSocket(serverUrl, SYNC_SUBPROTOCOL);
     socket.binaryType = "arraybuffer";
-    // The relay answers only after it accepts the secret, so the first frame proves the connection.
-    let hasReceivedFrame = false;
+    const handshake = new DeviceHandshake(this.credentials, (message) => socket.send(message));
+    let refusal: HandshakeRefusal | null = null;
+    this.isAccepted = false;
     this.events.onStatusChange({ kind: "connecting", serverUrl });
-    this.connectTimer = window.setTimeout(() => socket.close(), CONNECT_TIMEOUT_MILLIS);
+    this.startConnectTimer(socket);
     socket.onopen = () => {
-      this.clearConnectTimer();
-      socket.send(this.secret);
-      for (const [docName, doc] of this.docs) {
-        this.sendRequest(docName, doc);
-      }
-      for (const [docName, awareness] of this.awarenessByDocName) {
-        socket.send(encodeAwarenessFrame(docName, awareness, [awareness.clientID]));
-      }
+      this.startConnectTimer(socket);
+      handshake.start();
     };
-    socket.onmessage = (event: MessageEvent<ArrayBuffer>) => {
-      if (!hasReceivedFrame) {
-        hasReceivedFrame = true;
-        this.reconnectDelayMillis = FIRST_RECONNECT_DELAY_MILLIS;
-        this.events.onStatusChange({ kind: "connected", serverUrl });
+    socket.onmessage = async ({ data }: MessageEvent<string | ArrayBuffer>) => {
+      if (typeof data !== "string") {
+        // A stranger's computer that answers at this address must not change the notes.
+        if (this.isAccepted) {
+          this.readFrame(new Uint8Array(data));
+        }
+        return;
       }
-      this.readFrame(new Uint8Array(event.data));
+      const result = await handshake.readMessage(data);
+      if (result === null || this.socket !== socket || this.isAccepted) {
+        return;
+      }
+      if (result.kind === "accepted") {
+        this.startSync(socket, serverUrl, result.blobToken);
+      } else {
+        refusal = result.kind;
+        socket.close();
+      }
     };
     socket.onclose = (event) => {
       this.clearConnectTimer();
@@ -103,17 +115,27 @@ export class SyncConnection {
       if (this.isStopped) {
         return;
       }
-      const isRefused = event.code === WRONG_SECRET_CLOSE_CODE;
-      if (isRefused && this.secret !== "") {
-        this.events.onStatusChange({ kind: "wrongSecret" });
-        return;
-      }
-      // Without a secret the refusal can end by itself, for example when Tailscale starts on the relay.
-      this.events.onStatusChange({ kind: isRefused ? "notAllowed" : "offline" });
-      this.serverUrlIndex = (this.serverUrlIndex + 1) % this.serverUrls.length;
+      const isPasswordWrong = event.code === WRONG_PASSWORD_CLOSE_CODE;
+      // A refusal can end by itself, for example when the relay gets the right password, so this device keeps trying.
+      this.events.onStatusChange({ kind: isPasswordWrong ? "wrongPassword" : (refusal ?? "offline") });
+      this.serverUrlIndex = this.isAccepted ? 0 : (this.serverUrlIndex + 1) % this.serverUrls.length;
+      this.isAccepted = false;
       this.scheduleReconnect();
     };
     this.socket = socket;
+  }
+
+  private startSync(socket: WebSocket, serverUrl: string, blobToken: string): void {
+    this.clearConnectTimer();
+    this.isAccepted = true;
+    this.reconnectDelayMillis = FIRST_RECONNECT_DELAY_MILLIS;
+    for (const [docName, doc] of this.docs) {
+      this.sendRequest(docName, doc);
+    }
+    for (const [docName, awareness] of this.awarenessByDocName) {
+      socket.send(encodeAwarenessFrame(docName, awareness, [awareness.clientID]));
+    }
+    this.events.onStatusChange({ kind: "connected", serverUrl, blobToken });
   }
 
   disconnect(): void {
@@ -203,7 +225,7 @@ export class SyncConnection {
       this.sendUpdate(frame.docName, reply);
     }
     if (error !== null) {
-      console.error(`Sync Notes: the relay sent a damaged update for ${frame.docName}`, error);
+      console.error(`Sync Notes: the server sent a damaged update for ${frame.docName}`, error);
       return;
     }
     if (isSyncStep2) {
@@ -240,16 +262,22 @@ export class SyncConnection {
 
   /** Returns false when the frame was not sent. */
   private send(frame: Uint8Array): boolean {
-    if (this.socket?.readyState !== WebSocket.OPEN) {
+    if (!this.isAccepted || this.socket?.readyState !== WebSocket.OPEN) {
       return false;
     }
     if (frame.length > MAX_FRAME_BYTES) {
       // The relay would close the connection, and each reconnect would send the same frame again.
-      console.error("Sync Notes: a note is larger than the 16 MB that the relay accepts, so its last changes do not sync");
+      console.error("Sync Notes: a note is larger than the 16 MB that the server accepts, so its last changes do not sync");
       return false;
     }
     this.socket.send(frame);
     return true;
+  }
+
+  /** Also limits the handshake, because a stranger's computer can accept the connection and then say nothing. */
+  private startConnectTimer(socket: WebSocket): void {
+    this.clearConnectTimer();
+    this.connectTimer = window.setTimeout(() => socket.close(), CONNECT_TIMEOUT_MILLIS);
   }
 
   private clearConnectTimer(): void {
