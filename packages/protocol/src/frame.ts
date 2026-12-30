@@ -6,6 +6,15 @@ import type * as Y from "yjs";
 
 export const FOLDER_DOC_NAME = "folder";
 
+/**
+ * The WebSocket subprotocol that each client asks for. Change its number when an older client could damage the files of a newer one:
+ * the relay refuses a client that asks for another name.
+ */
+export const SYNC_SUBPROTOCOL = "collab-sync-2";
+
+/** The relay closes the connection of a client that sends a larger frame. */
+export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
+
 export const WRONG_SECRET_CLOSE_CODE = 4401;
 
 const SYNC_MESSAGE = 0;
@@ -47,6 +56,8 @@ export function decodeFrame(data: Uint8Array): ReceivedFrame {
 export type SyncMessageResult = {
   reply: Uint8Array | null;
   isSyncStep2: boolean;
+  /** Set when the update in the message is damaged and was not applied. */
+  error: Error | null;
 };
 
 /** Applies the sync message to `doc` with `origin` as the transaction origin, and returns the reply frame that y-protocols asks for, if any. */
@@ -57,9 +68,10 @@ export function applySyncFrame(
 ): SyncMessageResult {
   const replyEncoder = startFrame(frame.docName, SYNC_MESSAGE);
   const headerLength = encoding.length(replyEncoder);
-  const syncMessageType = syncProtocol.readSyncMessage(frame.decoder, replyEncoder, doc, origin);
+  let error: Error | null = null;
+  const syncMessageType = syncProtocol.readSyncMessage(frame.decoder, replyEncoder, doc, origin, (updateError) => (error = updateError));
   const reply = encoding.length(replyEncoder) > headerLength ? encoding.toUint8Array(replyEncoder) : null;
-  return { reply, isSyncStep2: syncMessageType === syncProtocol.messageYjsSyncStep2 };
+  return { reply, isSyncStep2: syncMessageType === syncProtocol.messageYjsSyncStep2, error };
 }
 
 function startFrame(docName: string, messageType: number): encoding.Encoder {

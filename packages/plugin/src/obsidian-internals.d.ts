@@ -10,3 +10,10 @@ declare module "obsidian" {
     cm: EditorView;
   }
 }
+
+declare global {
+  interface Window {
+    /** Set when the plugin unloads. Resolves when its last vault change is finished. */
+    collabStop?: Promise<unknown>;
+  }
+}

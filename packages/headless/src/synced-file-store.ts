@@ -21,43 +21,51 @@ type SyncedFileRow = {
   noteState: Uint8Array | null;
 };
 
+type SyncedFileTable = "synced_files" | "pending_writes";
+
 /** Remembers what this device last synced, so that after a restart it can tell a local change from a remote one. */
 export class SyncedFileStore {
+  private readonly syncedFiles: Map<string, SyncedFile>;
+
   constructor(private readonly database: Database) {
-    database.run(`
-      CREATE TABLE IF NOT EXISTS synced_files (
-        fileId TEXT PRIMARY KEY,
-        path TEXT NOT NULL,
-        hash TEXT NOT NULL,
-        inode INTEGER NOT NULL,
-        modifiedMillis REAL NOT NULL,
-        size INTEGER NOT NULL,
-        noteState BLOB
-      )
-    `);
+    this.createTable("synced_files");
+    this.createTable("pending_writes");
     database.run("CREATE TABLE IF NOT EXISTS folder_state (id INTEGER PRIMARY KEY CHECK (id = 1), state BLOB NOT NULL)");
+    this.syncedFiles = new Map(this.loadRows("synced_files").map((syncedFile) => [syncedFile.fileId, syncedFile]));
   }
 
-  loadSyncedFiles(): SyncedFile[] {
-    const rows = this.database.query<SyncedFileRow, []>("SELECT * FROM synced_files").all();
-    return rows.map(({ fileId, path, hash, inode, modifiedMillis, size, noteState }) => ({
-      fileId,
-      path,
-      hash,
-      stamp: { inode, modifiedMillis, size },
-      noteState,
-    }));
+  listSyncedFiles(): SyncedFile[] {
+    return [...this.syncedFiles.values()];
   }
 
-  saveSyncedFile({ fileId, path, hash, stamp, noteState }: SyncedFile): void {
-    this.database.run(
-      "INSERT OR REPLACE INTO synced_files (fileId, path, hash, inode, modifiedMillis, size, noteState) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      [fileId, path, hash, stamp.inode, stamp.modifiedMillis, stamp.size, noteState],
-    );
+  findSyncedFile(fileId: string): SyncedFile | undefined {
+    return this.syncedFiles.get(fileId);
+  }
+
+  saveSyncedFile(syncedFile: SyncedFile): void {
+    this.saveTogether(() => {
+      this.saveRow("synced_files", syncedFile);
+      this.removePendingWrite(syncedFile.fileId);
+    });
+    this.syncedFiles.set(syncedFile.fileId, syncedFile);
   }
 
   removeSyncedFile(fileId: string): void {
     this.database.run("DELETE FROM synced_files WHERE fileId = ?", [fileId]);
+    this.syncedFiles.delete(fileId);
+  }
+
+  /** Files that this device was about to write. After a crash, the inode in the stamp tells whether the write reached the path. */
+  listPendingWrites(): SyncedFile[] {
+    return this.loadRows("pending_writes");
+  }
+
+  savePendingWrite(pendingWrite: SyncedFile): void {
+    this.saveRow("pending_writes", pendingWrite);
+  }
+
+  removePendingWrite(fileId: string): void {
+    this.database.run("DELETE FROM pending_writes WHERE fileId = ?", [fileId]);
   }
 
   loadFolderState(): Uint8Array | null {
@@ -67,5 +75,42 @@ export class SyncedFileStore {
 
   saveFolderState(state: Uint8Array): void {
     this.database.run("INSERT OR REPLACE INTO folder_state (id, state) VALUES (1, ?)", [state]);
+  }
+
+  /** A crash keeps all of these saves or none of them. */
+  saveTogether(save: () => void): void {
+    this.database.transaction(save)();
+  }
+
+  private createTable(table: SyncedFileTable): void {
+    this.database.run(`
+      CREATE TABLE IF NOT EXISTS ${table} (
+        fileId TEXT PRIMARY KEY,
+        path TEXT NOT NULL,
+        hash TEXT NOT NULL,
+        inode INTEGER NOT NULL,
+        modifiedMillis REAL NOT NULL,
+        size INTEGER NOT NULL,
+        noteState BLOB
+      )
+    `);
+  }
+
+  private loadRows(table: SyncedFileTable): SyncedFile[] {
+    const rows = this.database.query<SyncedFileRow, []>(`SELECT * FROM ${table}`).all();
+    return rows.map(({ fileId, path, hash, inode, modifiedMillis, size, noteState }) => ({
+      fileId,
+      path,
+      hash,
+      stamp: { inode, modifiedMillis, size },
+      noteState,
+    }));
+  }
+
+  private saveRow(table: SyncedFileTable, { fileId, path, hash, stamp, noteState }: SyncedFile): void {
+    this.database.run(
+      `INSERT OR REPLACE INTO ${table} (fileId, path, hash, inode, modifiedMillis, size, noteState) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [fileId, path, hash, stamp.inode, stamp.modifiedMillis, stamp.size, noteState],
+    );
   }
 }

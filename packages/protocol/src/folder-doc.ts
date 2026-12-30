@@ -24,15 +24,13 @@ export function findFileId(folderDoc: Y.Doc, path: string): string | undefined {
   return undefined;
 }
 
-export function addFile(folderDoc: Y.Doc, path: string): string {
-  const fileId = crypto.randomUUID();
+export function addFile(folderDoc: Y.Doc, path: string, fileId: string = crypto.randomUUID()): string {
   getFilePaths(folderDoc).set(fileId, path);
   return fileId;
 }
 
 /** Adds the hash and the path in one transaction, so another device never sees an attachment without its hash. */
-export function addAttachment(folderDoc: Y.Doc, path: string, hash: string): string {
-  const fileId = crypto.randomUUID();
+export function addAttachment(folderDoc: Y.Doc, path: string, hash: string, fileId: string = crypto.randomUUID()): string {
   folderDoc.transact(() => {
     getAttachmentHashes(folderDoc).set(fileId, hash);
     getFilePaths(folderDoc).set(fileId, path);
@@ -74,7 +72,12 @@ export function deleteFile(folderDoc: Y.Doc, fileId: string): void {
 export function renamePathCollisions(folderDoc: Y.Doc): void {
   const filePaths = getFilePaths(folderDoc);
   const fileIdsByPath = new Map<string, string[]>();
-  for (const [fileId, path] of filePaths) {
+  for (const fileId of filePaths.keys()) {
+    const path: unknown = filePaths.get(fileId);
+    // A faulty client can store anything here, and the shared folder doc never loses it again.
+    if (typeof path !== "string") {
+      continue;
+    }
     const fileIds = fileIdsByPath.get(path) ?? [];
     fileIds.push(fileId);
     fileIdsByPath.set(path, fileIds);
@@ -96,7 +99,7 @@ export function renamePathCollisions(folderDoc: Y.Doc): void {
   });
 }
 
-function findFreeConflictPath(path: string, takenPaths: Set<string>): string {
+export function findFreeConflictPath(path: string, takenPaths: Set<string>): string {
   const extensionStart = path.lastIndexOf(".");
   const pathWithoutExtension = extensionStart > path.lastIndexOf("/") ? path.slice(0, extensionStart) : path;
   const extension = path.slice(pathWithoutExtension.length);

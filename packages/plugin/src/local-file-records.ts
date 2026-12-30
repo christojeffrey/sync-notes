@@ -1,0 +1,128 @@
+import { createStores, getAllKeysValues, get, openDB } from "lib0/indexeddb";
+
+const RECORDS_STORE = "records";
+const FOLDER_STORE = "folder";
+const JOINED_FOLDER_KEY = "joinedFolderPath";
+
+export type LocalFile = {
+  /** Relative to the shared folder. */
+  path: string;
+  /** The text of a note, or the SHA-256 hash of an attachment. */
+  content: string;
+};
+
+type FileRecord = {
+  /** The file as this device last completely read or wrote it, or null before its first write is complete. */
+  file: LocalFile | null;
+  /** What the file becomes when the current write is complete. After a crash it marks a file that may be cut off. */
+  unfinishedWrite: LocalFile | null;
+};
+
+/** Remembers in IndexedDB which files this device had, so that after a restart it can tell a local change from a remote one. */
+export class LocalFileRecords {
+  private readonly records = new Map<string, FileRecord>();
+  private database: IDBDatabase | null = null;
+  private loadedJoinedFolderPath: string | null = null;
+
+  constructor(private readonly databaseName: string) {}
+
+  async load(): Promise<void> {
+    const database = await openDB(this.databaseName, (newDatabase) => createStores(newDatabase, [[RECORDS_STORE], [FOLDER_STORE]]));
+    this.database = database;
+    const transaction = database.transaction([RECORDS_STORE, FOLDER_STORE], "readonly");
+    const recordEntries: { k: string; v: FileRecord }[] = await getAllKeysValues(transaction.objectStore(RECORDS_STORE));
+    recordEntries.forEach(({ k: fileId, v: record }) => this.records.set(fileId, record));
+    const folderStore = database.transaction(FOLDER_STORE, "readonly").objectStore(FOLDER_STORE);
+    const joinedFolderPath = await get(folderStore, JOINED_FOLDER_KEY);
+    this.loadedJoinedFolderPath = typeof joinedFolderPath === "string" ? joinedFolderPath : null;
+  }
+
+  close(): void {
+    this.database?.close();
+  }
+
+  /** The vault path of the folder that these records are about, or null when this device never joined. */
+  get joinedFolderPath(): string | null {
+    return this.loadedJoinedFolderPath;
+  }
+
+  /** Forgets every file, because records of another folder would turn its missing files into deletes. */
+  async startFolder(folderPath: string): Promise<void> {
+    this.records.clear();
+    this.loadedJoinedFolderPath = folderPath;
+    await this.change([RECORDS_STORE, FOLDER_STORE], (transaction) => {
+      transaction.objectStore(RECORDS_STORE).clear();
+      transaction.objectStore(FOLDER_STORE).put(folderPath, JOINED_FOLDER_KEY);
+    });
+  }
+
+  getFile(fileId: string): LocalFile | undefined {
+    return this.records.get(fileId)?.file ?? undefined;
+  }
+
+  findFileId(path: string): string | undefined {
+    for (const [fileId, { file }] of this.records) {
+      if (file?.path === path) {
+        return fileId;
+      }
+    }
+    return undefined;
+  }
+
+  listFiles(): Map<string, LocalFile> {
+    const files = new Map<string, LocalFile>();
+    for (const [fileId, { file }] of this.records) {
+      if (file !== null) {
+        files.set(fileId, file);
+      }
+    }
+    return files;
+  }
+
+  listUnfinishedWrites(): Map<string, LocalFile> {
+    const unfinishedWrites = new Map<string, LocalFile>();
+    for (const [fileId, { unfinishedWrite }] of this.records) {
+      if (unfinishedWrite !== null) {
+        unfinishedWrites.set(fileId, unfinishedWrite);
+      }
+    }
+    return unfinishedWrites;
+  }
+
+  async startWrite(fileId: string, unfinishedWrite: LocalFile): Promise<void> {
+    await this.saveRecord(fileId, { file: this.getFile(fileId) ?? null, unfinishedWrite });
+  }
+
+  async cancelWrite(fileId: string): Promise<void> {
+    const file = this.getFile(fileId);
+    if (file === undefined) {
+      await this.removeFile(fileId);
+      return;
+    }
+    await this.saveFile(fileId, file);
+  }
+
+  /** Also ends the write that startWrite announced. */
+  async saveFile(fileId: string, file: LocalFile): Promise<void> {
+    await this.saveRecord(fileId, { file, unfinishedWrite: null });
+  }
+
+  async removeFile(fileId: string): Promise<void> {
+    this.records.delete(fileId);
+    await this.change([RECORDS_STORE], (transaction) => transaction.objectStore(RECORDS_STORE).delete(fileId));
+  }
+
+  private async saveRecord(fileId: string, record: FileRecord): Promise<void> {
+    this.records.set(fileId, record);
+    await this.change([RECORDS_STORE], (transaction) => transaction.objectStore(RECORDS_STORE).put(record, fileId));
+  }
+
+  private change(storeNames: string[], makeRequests: (transaction: IDBTransaction) => void): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const transaction = this.database!.transaction(storeNames, "readwrite");
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(transaction.error ?? new Error("Collab: IndexedDB stopped a change"));
+      makeRequests(transaction);
+    });
+  }
+}

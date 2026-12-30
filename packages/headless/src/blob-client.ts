@@ -18,13 +18,19 @@ export class BlobClient {
     return bytes;
   }
 
-  private async request(hash: string, init: RequestInit): Promise<Response> {
+  /** Lists which of these blobs the relay does not have, for example after its data was reset. */
+  async findMissingHashes(hashes: string[]): Promise<string[]> {
+    const response = await this.request("missing", { method: "POST", body: JSON.stringify(hashes) });
+    return response.json();
+  }
+
+  private async request(blobName: string, init: RequestInit): Promise<Response> {
     const blobUrl = new URL(this.serverUrl);
     blobUrl.protocol = blobUrl.protocol === "wss:" ? "https:" : "http:";
-    blobUrl.pathname = `/blobs/${hash}`;
+    blobUrl.pathname = `/blobs/${blobName}`;
     const response = await fetch(blobUrl, { ...init, headers: { Authorization: `Bearer ${this.secret}` } });
     if (!response.ok) {
-      throw new Error(`The relay answered ${response.status} for the blob ${hash}`);
+      throw new Error(`The relay answered ${response.status} for the blob ${blobName}`);
     }
     return response;
   }

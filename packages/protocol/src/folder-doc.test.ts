@@ -46,6 +46,22 @@ test("a third copy of one path gets the next free conflict path", () => {
   });
 });
 
+test("entries of a faulty client whose path is not text do not stop the collision rename", () => {
+  const folderDoc = new Y.Doc();
+  folderDoc.getMap("files").set("faulty-1", 1);
+  folderDoc.getMap("files").set("faulty-2", 1);
+  const [keptFileId, movedFileId] = [addFile(folderDoc, "Plan.md"), addFile(folderDoc, "Plan.md")].sort();
+
+  renamePathCollisions(folderDoc);
+
+  expect(getFilePaths(folderDoc).toJSON()).toEqual({
+    "faulty-1": 1,
+    "faulty-2": 1,
+    [keptFileId!]: "Plan.md",
+    [movedFileId!]: "Plan (conflict).md",
+  });
+});
+
 test("a rename on one device keeps the file id, so the other device moves the same note", () => {
   const laptopDoc = new Y.Doc();
   const phoneDoc = new Y.Doc();
