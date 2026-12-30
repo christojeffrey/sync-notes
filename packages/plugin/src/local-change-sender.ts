@@ -47,8 +47,6 @@ export class LocalChangeSender {
   private readonly waitingUploadPaths = new Set<string>();
   /** The notes that changed on disk and wait for the relay's version. */
   private readonly waitingNotePaths = new Set<string>();
-  /** What the synced file held when the local file was deleted, by file id. It shows an edit of another device that arrived since. */
-  private readonly contentsAtDelete = new Map<string, string | undefined>();
   /** The notes that were deleted without a connection and wait for the relay's version. */
   private readonly waitingDeleteIds = new Set<string>();
 
@@ -104,14 +102,17 @@ export class LocalChangeSender {
   /** The old path can stay in the records, and then the search for missing files deletes it. */
   async sendRename(oldPath: string, newPath: string): Promise<void> {
     const fileId = this.localFileRecords.findFileId(oldPath);
+    const file = fileId === undefined ? undefined : this.localFileRecords.getFile(fileId);
     // A file at the old path means that the event is about a rename that this plugin made, or that a later file took the path.
     const isOldPathTaken = this.localFolder.hasFile(oldPath);
     const isSameKind = isNotePath(newPath) === isNotePath(oldPath);
     const isNewPathFree = this.localFileRecords.findFileId(newPath) === undefined;
     if (isOldPathTaken) {
       await this.sendFile(oldPath);
-    } else if (this.syncedDocs.isFolderReceived && fileId !== undefined && isSameKind && isNewPathFree) {
-      await this.moveSyncedFile(fileId, newPath);
+    } else if (this.syncedDocs.isFolderReceived && fileId !== undefined && file !== undefined && isSameKind && isNewPathFree) {
+      await this.moveSyncedFile(fileId, { path: newPath, content: file.content });
+    } else {
+      await this.rememberDelete(oldPath);
     }
     await this.sendFile(newPath);
   }
@@ -127,10 +128,10 @@ export class LocalChangeSender {
     return true;
   }
 
-  rememberDelete(path: string): void {
+  async rememberDelete(path: string): Promise<void> {
     const fileId = this.localFileRecords.findFileId(path);
     if (fileId !== undefined) {
-      this.contentsAtDelete.set(fileId, this.syncedDocs.getContent(fileId));
+      await this.localFileRecords.saveContentAtDelete(fileId, this.syncedDocs.getContent(fileId));
     }
   }
 
@@ -196,9 +197,9 @@ export class LocalChangeSender {
     if (missingFiles.size === 0) {
       return [];
     }
-    for (const [fileId, newPath] of await this.findMovedFiles(missingFiles, localPaths)) {
+    for (const [fileId, movedFile] of await this.findMovedFiles(missingFiles, localPaths)) {
       missingFiles.delete(fileId);
-      await this.moveSyncedFile(fileId, newPath);
+      await this.moveSyncedFile(fileId, movedFile);
     }
     const isFolderLost = !this.localFolder.exists || isWholeFolderLost(missingFiles.size, this.localFileRecords.listFiles().size);
     if (missingFiles.size === 0 || !isFolderLost) {
@@ -216,8 +217,7 @@ export class LocalChangeSender {
     if (file === undefined || this.localFolder.hasFile(file.path)) {
       return;
     }
-    const contentAtDelete = this.contentsAtDelete.get(fileId) ?? file.content;
-    this.contentsAtDelete.delete(fileId);
+    const contentAtDelete = this.localFileRecords.getContentAtDelete(fileId) ?? file.content;
     if (this.syncedDocs.getContent(fileId) === contentAtDelete) {
       await this.syncedDocs.changeFolder((folderDoc) => deleteFile(folderDoc, fileId));
       await this.localFileRecords.removeFile(fileId);
@@ -322,7 +322,7 @@ export class LocalChangeSender {
   private async sendNoteChange(fileId: string, path: string, text: string): Promise<void> {
     const recordedText = this.localFileRecords.getFile(fileId)?.content;
     if (recordedText === undefined || text === recordedText) {
-      this.contentsAtDelete.delete(fileId);
+      await this.localFileRecords.saveContentAtDelete(fileId, undefined);
       return;
     }
     if (this.syncedDocs.isFolderReceived && !this.syncedDocs.hasFile(fileId)) {
@@ -332,7 +332,7 @@ export class LocalChangeSender {
     }
     const isReceived = this.syncedDocs.isNoteReceived(fileId);
     // An open editor puts the text in the note doc while the person types it, before the file changes. A file that was deleted and created again has other text.
-    const isOpenInEditor = this.syncedDocs.isOpenInEditor(fileId) && !this.contentsAtDelete.has(fileId);
+    const isOpenInEditor = this.syncedDocs.isOpenInEditor(fileId) && this.localFileRecords.getContentAtDelete(fileId) === undefined;
     if (isOpenInEditor || (!isReceived && this.syncedDocs.getContent(fileId) === text)) {
       await this.localFileRecords.saveFile(fileId, { path, content: text });
       return;
@@ -341,7 +341,6 @@ export class LocalChangeSender {
       this.waitingNotePaths.add(path);
       return;
     }
-    this.contentsAtDelete.delete(fileId);
     const mergedText = mergeTextChange(recordedText, text, this.syncedDocs.getText(fileId));
     if (mergedText === null) {
       await this.localFileRecords.removeFile(fileId);
@@ -372,17 +371,13 @@ export class LocalChangeSender {
     return true;
   }
 
-  private async moveSyncedFile(fileId: string, newPath: string): Promise<void> {
-    const file = this.localFileRecords.getFile(fileId);
-    if (file === undefined) {
-      return;
-    }
-    await this.syncedDocs.changeFolder((folderDoc) => renameFile(folderDoc, fileId, newPath));
-    await this.localFileRecords.saveFile(fileId, { path: newPath, content: file.content });
+  private async moveSyncedFile(fileId: string, movedFile: LocalFile): Promise<void> {
+    await this.syncedDocs.changeFolder((folderDoc) => renameFile(folderDoc, fileId, movedFile.path));
+    await this.localFileRecords.saveFile(fileId, movedFile);
   }
 
-  /** Finds the new path of each missing file by its content. An empty file has no content to know it by. */
-  private async findMovedFiles(missingFiles: ReadonlyMap<string, LocalFile>, localPaths: ReadonlySet<string>): Promise<Map<string, string>> {
+  /** Finds the new path of each missing file by its content, which can be text that Obsidian saved only after the move. An empty file has no content to know it by. */
+  private async findMovedFiles(missingFiles: ReadonlyMap<string, LocalFile>, localPaths: ReadonlySet<string>): Promise<Map<string, LocalFile>> {
     const recordedPaths = new Set([...this.localFileRecords.listFiles().values()].map(({ path }) => path));
     const newPathsByContent = new Map<string, string[]>();
     for (const newPath of localPaths) {
@@ -391,13 +386,17 @@ export class LocalChangeSender {
         newPathsByContent.set(content, [...(newPathsByContent.get(content) ?? []), newPath]);
       }
     }
-    const movedFiles = new Map<string, string>();
+    const movedFiles = new Map<string, LocalFile>();
+    const takenPaths = new Set<string>();
     for (const [fileId, { path, content }] of missingFiles) {
-      const candidatePaths = (newPathsByContent.get(content) ?? []).filter((newPath) => isNotePath(newPath) === isNotePath(path));
-      const movedPath = candidatePaths.find((candidatePath) => getFileName(candidatePath) === getFileName(path)) ?? candidatePaths[0];
-      if (movedPath !== undefined) {
-        movedFiles.set(fileId, movedPath);
-        newPathsByContent.set(content, candidatePaths.filter((candidatePath) => candidatePath !== movedPath));
+      const contents = new Set([content, this.localFileRecords.getContentAtDelete(fileId) ?? content]);
+      const candidates = [...contents]
+        .flatMap((possibleContent) => (newPathsByContent.get(possibleContent) ?? []).map((newPath) => ({ path: newPath, content: possibleContent })))
+        .filter((candidate) => isNotePath(candidate.path) === isNotePath(path) && !takenPaths.has(candidate.path));
+      const movedFile = candidates.find((candidate) => getFileName(candidate.path) === getFileName(path)) ?? candidates[0];
+      if (movedFile !== undefined) {
+        movedFiles.set(fileId, movedFile);
+        takenPaths.add(movedFile.path);
       }
     }
     return movedFiles;

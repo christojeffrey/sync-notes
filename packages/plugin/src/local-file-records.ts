@@ -18,6 +18,8 @@ type FileRecord = {
   unfinishedWrite: LocalFile | null;
   /** True from the moment that this device edits the note until the relay confirms that it has the edit. Until then a delete of another device must not win. */
   hasUnsentEdit: boolean;
+  /** What the synced file held when the local file was deleted or moved away. It shows an edit of another device that arrived since. Missing for a file that is still there. */
+  contentAtDelete?: string;
 };
 
 /** Remembers in IndexedDB which files this device had, so that after a restart it can tell a local change from a remote one. */
@@ -97,8 +99,8 @@ export class LocalFileRecords {
 
   async markUnsentEdit(fileId: string): Promise<void> {
     if (!this.hasUnsentEdit(fileId)) {
-      const unfinishedWrite = this.records.get(fileId)?.unfinishedWrite ?? null;
-      await this.saveRecord(fileId, { file: this.getFile(fileId) ?? null, unfinishedWrite, hasUnsentEdit: true });
+      const record = this.records.get(fileId) ?? { file: null, unfinishedWrite: null };
+      await this.saveRecord(fileId, { ...record, hasUnsentEdit: true });
     }
   }
 
@@ -106,6 +108,17 @@ export class LocalFileRecords {
     const record = this.records.get(fileId);
     if (record?.hasUnsentEdit) {
       await this.saveRecord(fileId, { ...record, hasUnsentEdit: false });
+    }
+  }
+
+  getContentAtDelete(fileId: string): string | undefined {
+    return this.records.get(fileId)?.contentAtDelete;
+  }
+
+  async saveContentAtDelete(fileId: string, contentAtDelete: string | undefined): Promise<void> {
+    const record = this.records.get(fileId);
+    if (record !== undefined && record.contentAtDelete !== contentAtDelete) {
+      await this.saveRecord(fileId, { ...record, contentAtDelete });
     }
   }
 

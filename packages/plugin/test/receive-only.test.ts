@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test";
 import {
+  type Device,
   closeApp,
   editFile,
   joinDevice,
   makeNotes,
   moveFile,
+  readDevice,
   readRelay,
   removeFile,
   shareFiles,
@@ -13,6 +15,7 @@ import {
   useTestRelay,
   waitForAll,
   waitForDevice,
+  waitForRelay,
 } from "./devices";
 
 useTestRelay();
@@ -75,6 +78,49 @@ test("a device that becomes receive-only does not send what it changed offline",
 
   expect(readRelay()["Plan.md"]).toBe("First");
   await waitForAll([laptop], { "Plan.md": "First", ...makeNotes(2) });
+});
+
+/** Leaves the phone with an edit that the relay never got, connected as a receive-only device. */
+async function makeReceiveOnlyWithUnsentEdit(phone: Device): Promise<void> {
+  const { serverUrls } = phone.settings;
+  await closeApp(phone);
+  phone.settings.serverUrls = ["ws://localhost:1"];
+  startSync(phone);
+  await Bun.sleep(100);
+  const { noteText } = phone.folderSync!.openInEditor(phone.folderSync!.findFileId("Plan.md")!);
+  noteText.insert(noteText.length, " and second");
+  await editFile(phone, "Plan.md", "First and second");
+  await Bun.sleep(400);
+  await closeApp(phone);
+  Object.assign(phone.settings, { serverUrls, isReceiveOnly: true });
+  startSync(phone);
+  await Bun.sleep(800);
+}
+
+test("a receive-only device keeps an edit that it never sent when another device deletes the note", async () => {
+  const laptop = await shareFiles({ "Plan.md": "First", "Keep.md": "Keep" });
+  const phone = await joinDevice();
+  await makeReceiveOnlyWithUnsentEdit(phone);
+
+  await removeFile(laptop, "Plan.md");
+
+  await waitForRelay({ "Keep.md": "Keep" });
+  await Bun.sleep(500);
+  expect(readDevice(phone)).toEqual({ "Plan.md": "First and second", "Keep.md": "Keep" });
+});
+
+test("an edit from before a device was receive-only wins over a delete when the device sends again", async () => {
+  const laptop = await shareFiles({ "Plan.md": "First", "Keep.md": "Keep" });
+  const phone = await joinDevice();
+  await makeReceiveOnlyWithUnsentEdit(phone);
+  await closeApp(phone);
+  await removeFile(laptop, "Plan.md");
+  await waitForRelay({ "Keep.md": "Keep" });
+
+  phone.settings.isReceiveOnly = false;
+  startSync(phone);
+
+  await waitForAll([laptop, phone], { "Plan.md": "First and second", "Keep.md": "Keep" });
 });
 
 test("a receive-only device does not bind a note to an editor", async () => {

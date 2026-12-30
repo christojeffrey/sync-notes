@@ -228,7 +228,7 @@ export class SyncConnection {
       return false;
     }
     progress.hasFirstAnswer = true;
-    return request.canProveEdits && !progress.hasUnsentUpdate;
+    return this.direction !== "receive" && request.canProveEdits && !progress.hasUnsentUpdate;
   }
 
   private sendUpdate(docName: string, frame: Uint8Array): void {

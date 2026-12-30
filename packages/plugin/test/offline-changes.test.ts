@@ -238,6 +238,40 @@ test("a new note or image right after the shared folder was moved away deletes n
   await waitForAll([laptop], { ...notes, "Today.md": "Today", "image.png": "image" });
 });
 
+test("a note renamed offline before Obsidian saved the typed text merges once with an edit of another device", async () => {
+  const laptop = await shareFiles({ "Plan.md": "First", "Keep.md": "Keep" });
+  const phone = await joinDevice();
+  const goOnline = await goOffline(phone);
+  const { noteText } = phone.folderSync!.openInEditor(phone.folderSync!.findFileId("Plan.md")!);
+  noteText.insert(noteText.length, " and second");
+  await moveFile(phone, "Plan.md", "Ideas.md");
+  await editFile(phone, "Ideas.md", "First and second");
+  await editFile(laptop, "Plan.md", "Zero First");
+  await waitForRelay({ "Plan.md": "Zero First", "Keep.md": "Keep" });
+
+  await goOnline();
+
+  await waitForAll([laptop, phone], { "Ideas.md": "Zero First and second", "Keep.md": "Keep" });
+});
+
+test("a note deleted offline before Obsidian saved the typed text stays deleted after a restart", async () => {
+  const laptop = await shareFiles({ "Plan.md": "First", "Keep.md": "Keep" });
+  const phone = await joinDevice();
+  const goOnline = await goOffline(phone);
+  const fileId = phone.folderSync!.findFileId("Plan.md")!;
+  const { noteText } = phone.folderSync!.openInEditor(fileId);
+  noteText.insert(noteText.length, " and second");
+  await removeFile(phone, "Plan.md");
+  phone.folderSync!.closeInEditor(fileId);
+  // Until the relay confirms the laptop's own first text of the note, the laptop keeps the note.
+  await Bun.sleep(500);
+
+  await goOnline();
+
+  await Bun.sleep(1000);
+  await waitForAll([laptop, phone], { "Keep.md": "Keep" });
+});
+
 test("a big folder that a person deletes while the app runs is deleted on the other device", async () => {
   const laptop = await shareFiles({ ...makeNotes(40), "Keep.md": "Keep" });
   const phone = await joinDevice();

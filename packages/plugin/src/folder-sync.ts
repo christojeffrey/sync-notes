@@ -90,7 +90,7 @@ export class FolderSync {
       connection: this.connection,
       toLocalDatabaseName: (docName) => this.toLocalDatabaseName(docName),
       onNoteTextChange: (fileId) => this.scheduleNoteWrite(fileId),
-      onLocalNoteEdit: (fileId) => this.saveEditMark(fileId, this.localFileRecords.markUnsentEdit(fileId)),
+      onLocalNoteEdit: (fileId) => this.saveRecordChange(fileId, this.localFileRecords.markUnsentEdit(fileId)),
     });
     this.localFolder = new LocalFolder(this.app, folderPath);
     this.localFileRecords = new LocalFileRecords(this.toLocalDatabaseName("file-records"));
@@ -251,7 +251,7 @@ export class FolderSync {
           } else if (newPath !== null) {
             this.sendLocalChange(newPath, () => localChangeSender.sendFile(newPath));
           } else if (oldPath !== null) {
-            localChangeSender.rememberDelete(oldPath);
+            this.saveRecordChange(oldPath, localChangeSender.rememberDelete(oldPath));
           }
         }
         this.scheduleDeletes();
@@ -259,7 +259,7 @@ export class FolderSync {
       vault.on("delete", (file) => {
         const path = this.localFolder.toRelativePath(file.path);
         if (path !== null) {
-          localChangeSender.rememberDelete(path);
+          this.saveRecordChange(path, localChangeSender.rememberDelete(path));
         }
         this.scheduleDeletes();
       }),
@@ -280,8 +280,9 @@ export class FolderSync {
     });
   }
 
-  private saveEditMark(fileId: string, savedMark: Promise<void>): void {
-    savedMark.catch((error: unknown) => this.markFileFailed(fileId, error));
+  /** Does not wait for diskQueue, because the record must show the state of this moment. */
+  private saveRecordChange(failedFile: string, savedChange: Promise<void>): void {
+    savedChange.catch((error: unknown) => this.markFileFailed(failedFile, error));
   }
 
   private applyRelayState(docName: string, hasRelayEveryEdit: boolean): void {
@@ -289,7 +290,7 @@ export class FolderSync {
     this.syncedDocs.markRelayStateReceived(docName);
     // A note that another device deleted keeps the mark, so that the edit survives the delete.
     if (hasRelayEveryEdit && this.syncedDocs.hasFile(docName)) {
-      this.saveEditMark(docName, this.localFileRecords.confirmEdits(docName));
+      this.saveRecordChange(docName, this.localFileRecords.confirmEdits(docName));
     } else if (isFirstAnswer && this.localFileRecords.hasUnsentEdit(docName)) {
       this.connection.requestDoc(docName);
     }
@@ -363,6 +364,10 @@ export class FolderSync {
         void this.runDiskWork(fileId, async () => this.unloadDeletedNote(fileId));
       } else if (path !== undefined && isNotePath(path)) {
         this.syncedDocs.loadNoteDoc(fileId);
+        if (this.localFileRecords.hasUnsentEdit(fileId)) {
+          // The relay can confirm the text of a new note before the note has a path, and that answer does not count.
+          this.scheduleNoteWrite(fileId);
+        }
       }
     });
     this.reportSyncProgress();
