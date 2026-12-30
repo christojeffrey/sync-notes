@@ -99,6 +99,9 @@ export class FakeVault {
   readonly trashedContents = new Map<string, FileContent>();
   private readonly files = new Map<string, TFile>();
   private readonly folderPaths = new Set<string>();
+  private readonly createdFolderPaths = new Set<string>();
+  /** Every path that ever held a file. */
+  private readonly usedPaths = new Set<string>();
   private readonly listeners = new Set<{ eventName: string; listener: VaultListener }>();
   /** Counts the starts of the app, because a read of a killed app must never return. */
   private appRun = 0;
@@ -115,10 +118,11 @@ export class FakeVault {
   readonly adapter = {
     exists: async (path: string) => this.folderPaths.has(path) || this.files.has(path),
     mkdir: async (path: string) => void this.folderPaths.add(path),
-    list: async (folderPath: string) => ({
-      files: [...this.trashedContents.keys()].map((path) => `${folderPath}/${path}`),
-      folders: [],
-    }),
+    list: async (folderPath: string) => {
+      const trashedPaths = [...this.trashedContents.keys()].map((path) => `.trash/${path}`);
+      const isDirectChild = (path: string) => path.slice(0, path.lastIndexOf("/")) === folderPath;
+      return { files: [...this.files.keys(), ...trashedPaths].filter(isDirectChild), folders: [...this.folderPaths].filter(isDirectChild) };
+    },
     write: async (path: string, text: string) => void this.trashedContents.set(path.replace(".trash/", ""), text),
   };
 
@@ -131,6 +135,7 @@ export class FakeVault {
   /** Changes a file without a vault event, as another program does while Obsidian is closed. */
   putFile(path: string, content: FileContent): void {
     this.contents.set(path, content);
+    this.usedPaths.add(path);
     if (!this.files.has(path)) {
       this.files.set(path, new TFile(path));
     }
@@ -158,6 +163,15 @@ export class FakeVault {
     this.killDuringWrite = () => null;
   }
 
+  /** Lists the folders that were made and never got a file. */
+  listUselessFolders(): string[] {
+    return [...this.createdFolderPaths].filter((folderPath) => ![...this.usedPaths].some((path) => path.startsWith(`${folderPath}/`)));
+  }
+
+  listFolders(): string[] {
+    return [...this.folderPaths].filter((folderPath) => folderPath !== ".trash").sort();
+  }
+
   getFiles(): TFile[] {
     return [...this.files.values()];
   }
@@ -176,6 +190,7 @@ export class FakeVault {
     }
     await Bun.sleep(1);
     this.folderPaths.add(path);
+    this.createdFolderPaths.add(path);
   }
 
   async create(path: string, content: FileContent): Promise<void> {
@@ -212,7 +227,15 @@ export class FakeVault {
     return (await this.readContent(file)) as ArrayBuffer;
   }
 
-  async trash(file: TFile): Promise<void> {
+  async trash(file: TFile | TFolder): Promise<void> {
+    if (file instanceof TFolder) {
+      if ([...this.files.keys()].some((path) => path.startsWith(`${file.path}/`))) {
+        throw new Error("This stand-in trashes only an empty folder.");
+      }
+      this.folderPaths.delete(file.path);
+      this.emit("delete", file);
+      return;
+    }
     await this.dieIfKilled("trash", file.path);
     this.trashedContents.set(file.path, this.contents.get(file.path)!);
     this.removeFile(file.path);
@@ -227,6 +250,7 @@ export class FakeVault {
     await this.dieIfKilled("rename", file.path);
     const fromPath = file.path;
     this.contents.set(toPath, this.contents.get(fromPath)!);
+    this.usedPaths.add(toPath);
     this.removeFile(fromPath);
     file.path = toPath;
     this.files.set(toPath, file);

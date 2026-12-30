@@ -779,6 +779,27 @@ test("the loop sends and receives changes that the watcher and the relay report"
   await waitFor(() => mac.list().join() === "edit.md,new/deep/note.md,renamed/move.md" && mac.read("edit.md") === "one changed");
 }, 20000);
 
+test("folders that another device renamed or deleted do not stay behind empty, but a hidden file keeps its folder", async () => {
+  const relay = startRelay();
+  const [pi, mac] = [new TestDevice(relay), new TestDevice(relay)];
+  pi.write("old/deep/Plan.md", "Plan");
+  pi.write("gone/Note.md", "Note");
+  pi.write("hidden/Note.md", "Note");
+  pi.start();
+  await pi.sync();
+  mac.start();
+  await mac.sync();
+  writeFileSync(join(mac.folderPath, "hidden/.keep"), "");
+
+  pi.move("old", "new");
+  rmSync(join(pi.folderPath, "gone"), { recursive: true });
+  rmSync(join(pi.folderPath, "hidden"), { recursive: true });
+  await pi.sync();
+  await mac.sync();
+
+  expect(readdirSync(mac.folderPath).sort()).toEqual([".trash", "hidden", "new"]);
+});
+
 test("a server with another password gets no notes, and the right server gets them later", async () => {
   const strangerRelay = startRelay(undefined, "another-password");
   const pi = new TestDevice(strangerRelay);

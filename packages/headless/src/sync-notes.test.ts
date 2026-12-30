@@ -112,8 +112,9 @@ test("setup mixes two sets of notes only after a yes, and then loses none", asyn
   const accepted = await run(secondPath, ["setup"], ["Work", PASSWORD, address, "y"]);
   expect(accepted.exitCode).toBe(0);
   await waitForFile(join(firstPath, "Own.md"), "own");
-  await waitFor(() => readdirSync(firstPath).length === 4);
-  const plans = readdirSync(firstPath).filter((name) => name.startsWith("Plan")).map((name) => readFileSync(join(firstPath, name), "utf8"));
+  const listPlans = () => readdirSync(firstPath).filter((name) => name.startsWith("Plan"));
+  await waitFor(() => listPlans().length === 2);
+  const plans = listPlans().map((name) => readFileSync(join(firstPath, name), "utf8"));
   expect(plans.sort()).toEqual(["first plan", "second plan"]);
 }, COMMAND_TIMEOUT_MILLIS);
 

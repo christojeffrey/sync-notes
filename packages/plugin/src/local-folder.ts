@@ -90,10 +90,12 @@ export class LocalFolder {
   async moveFile(fromPath: string, toPath: string): Promise<void> {
     await this.createParentFolders(toPath);
     await this.app.vault.rename(this.getFile(fromPath), this.toVaultPath(toPath));
+    await this.removeEmptiedFolders(fromPath).catch(logKeptFolder);
   }
 
   async trashFile(path: string): Promise<void> {
     await this.app.vault.trash(this.getFile(path), false);
+    await this.removeEmptiedFolders(path).catch(logKeptFolder);
   }
 
   /** Leaves the note itself where it is, so its open tabs stay open. */
@@ -146,14 +148,37 @@ export class LocalFolder {
     }
   }
 
+  /** Only files sync, so a folder that another device moved or deleted would stay here empty. Keeps a folder that still holds anything, also a hidden file. */
+  private async removeEmptiedFolders(removedPath: string): Promise<void> {
+    const { vault } = this.app;
+    const folderNames = removedPath.split("/").slice(0, -1);
+    for (; folderNames.length > 0; folderNames.pop()) {
+      const folder = vault.getFolderByPath(this.toVaultPath(folderNames.join("/")));
+      if (folder === null) {
+        return;
+      }
+      const { files, folders } = await vault.adapter.list(folder.path);
+      if (files.length > 0 || folders.length > 0) {
+        return;
+      }
+      // The trash keeps a file that a person adds at this moment. adapter.rmdir refuses even an empty folder on a computer, unless it may delete everything inside.
+      await vault.trash(folder, false);
+    }
+  }
+
   private async createParentFolders(path: string): Promise<void> {
     const vaultPath = this.toVaultPath(path);
-    const parentPath = vaultPath.slice(0, vaultPath.lastIndexOf("/"));
+    const parentPath = vaultPath.split("/").slice(0, -1).join("/");
     // The adapter also finds a folder whose name differs only in case, which getFolderByPath does not.
     if (parentPath !== "" && !(await this.app.vault.adapter.exists(parentPath))) {
       await this.app.vault.createFolder(parentPath);
     }
   }
+}
+
+/** An empty folder that stays does no harm, and the file that left it is synced. */
+function logKeptFolder(error: unknown): void {
+  console.debug("Sync Notes: an empty folder stays", error);
 }
 
 /** .obsidian holds the settings of this device, .trash holds deleted files, and ".." leads out of the shared folder. */
