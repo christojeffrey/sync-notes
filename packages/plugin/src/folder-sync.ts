@@ -81,7 +81,7 @@ export class FolderSync {
       serverUrls,
       options.secret,
       {
-        onDocSynced: (docName) => this.applyRelayState(docName),
+        onDocSynced: (docName, hasRelayEveryEdit) => this.applyRelayState(docName, hasRelayEveryEdit),
         onStatusChange: (status) => this.applyConnectionStatus(status),
       },
       isReceiveOnly ? "receive" : "sendAndReceive",
@@ -90,6 +90,7 @@ export class FolderSync {
       connection: this.connection,
       toLocalDatabaseName: (docName) => this.toLocalDatabaseName(docName),
       onNoteTextChange: (fileId) => this.scheduleNoteWrite(fileId),
+      onLocalNoteEdit: (fileId) => this.saveEditMark(fileId, this.localFileRecords.markUnsentEdit(fileId)),
     });
     this.localFolder = new LocalFolder(this.app, folderPath);
     this.localFileRecords = new LocalFileRecords(this.toLocalDatabaseName("file-records"));
@@ -102,12 +103,15 @@ export class FolderSync {
     };
     this.localChangeSender = isReceiveOnly
       ? null
-      : new LocalChangeSender({ ...sharedOptions, onUploadWaiting: () => this.startUploads() });
+      : new LocalChangeSender({
+          ...sharedOptions,
+          onUploadWaiting: () => this.startUploads(),
+          onFilesGone: () => this.scheduleDeletes(),
+        });
     this.localFileWriter = new LocalFileWriter({
       ...sharedOptions,
       localChangeSender: this.localChangeSender,
       onDownloadWaiting: (fileId) => this.startDownload(fileId),
-      onFilesGone: () => this.scheduleDeletes(),
     });
   }
 
@@ -246,6 +250,8 @@ export class FolderSync {
             this.sendLocalChange(oldPath, () => localChangeSender.sendRename(oldPath, newPath));
           } else if (newPath !== null) {
             this.sendLocalChange(newPath, () => localChangeSender.sendFile(newPath));
+          } else if (oldPath !== null) {
+            localChangeSender.rememberDelete(oldPath);
           }
         }
         this.scheduleDeletes();
@@ -274,8 +280,19 @@ export class FolderSync {
     });
   }
 
-  private applyRelayState(docName: string): void {
+  private saveEditMark(fileId: string, savedMark: Promise<void>): void {
+    savedMark.catch((error: unknown) => this.markFileFailed(fileId, error));
+  }
+
+  private applyRelayState(docName: string, hasRelayEveryEdit: boolean): void {
+    const isFirstAnswer = docName !== FOLDER_DOC_NAME && !this.syncedDocs.isNoteReceived(docName);
     this.syncedDocs.markRelayStateReceived(docName);
+    // A note that another device deleted keeps the mark, so that the edit survives the delete.
+    if (hasRelayEveryEdit && this.syncedDocs.hasFile(docName)) {
+      this.saveEditMark(docName, this.localFileRecords.confirmEdits(docName));
+    } else if (isFirstAnswer && this.localFileRecords.hasUnsentEdit(docName)) {
+      this.connection.requestDoc(docName);
+    }
     if (docName === FOLDER_DOC_NAME && !this.hasJoined) {
       this.join().catch((error: unknown) => this.markFileFailed("", error));
     }
@@ -418,7 +435,7 @@ export class FolderSync {
     window.clearTimeout(this.noteWriteTimers.get(fileId));
     const timer = window.setTimeout(() => {
       this.noteWriteTimers.delete(fileId);
-      if (this.syncedDocs.hasUnconfirmedEdit(fileId)) {
+      if (this.localFileRecords.hasUnsentEdit(fileId)) {
         this.connection.requestDoc(fileId);
       }
       void this.runDiskWork(fileId, () => this.localFileWriter.writeNoteText(fileId));

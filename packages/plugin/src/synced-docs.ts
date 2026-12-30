@@ -27,6 +27,8 @@ export type SyncedDocsOptions = {
   connection: SyncConnection;
   toLocalDatabaseName: (docName: string) => string;
   onNoteTextChange: (fileId: string) => void;
+  /** Called for a change that this device made, before onNoteTextChange. */
+  onLocalNoteEdit: (fileId: string) => void;
 };
 
 /** The folder doc and the note docs, which hold what all devices agree on. IndexedDB keeps them between sessions. */
@@ -36,8 +38,6 @@ export class SyncedDocs {
   private readonly noteDocs = new Map<string, NoteDoc>();
   /** The notes whose state the relay has not sent since this device connected. */
   private readonly unsyncedNoteIds = new Set<string>();
-  /** The notes that got an edit on this device which the relay has not confirmed yet. */
-  private readonly unconfirmedEditIds = new Set<string>();
   private isFolderDocReceived = false;
 
   constructor(private readonly options: SyncedDocsOptions) {
@@ -56,6 +56,7 @@ export class SyncedDocs {
     for (const noteDoc of this.noteDocs.values()) {
       noteDoc.awareness?.destroy();
       void noteDoc.persistence.destroy();
+      noteDoc.doc.destroy();
     }
     void this.folderPersistence.destroy();
   }
@@ -104,10 +105,6 @@ export class SyncedDocs {
     return this.noteDocs.has(fileId) && !this.unsyncedNoteIds.has(fileId);
   }
 
-  hasUnconfirmedEdit(fileId: string): boolean {
-    return this.unconfirmedEditIds.has(fileId);
-  }
-
   /** Called when the connection is lost, because other devices can change every doc until the relay sends it again. */
   forgetRelayStates(): void {
     this.isFolderDocReceived = false;
@@ -125,7 +122,7 @@ export class SyncedDocs {
     const persistence = new IndexeddbPersistence(this.options.toLocalDatabaseName(fileId), doc);
     doc.on("update", (_update: Uint8Array, origin: unknown) => {
       if (origin !== this.options.connection && origin !== persistence) {
-        this.unconfirmedEditIds.add(fileId);
+        this.options.onLocalNoteEdit(fileId);
       }
       this.options.onNoteTextChange(fileId);
     });
@@ -155,10 +152,6 @@ export class SyncedDocs {
       return;
     }
     this.unsyncedNoteIds.delete(docName);
-    // A note that another device deleted keeps the mark, so that the edit survives the delete.
-    if (this.hasFile(docName)) {
-      this.unconfirmedEditIds.delete(docName);
-    }
     const noteDoc = this.noteDocs.get(docName);
     if (noteDoc !== undefined) {
       noteDoc.hasRelayState = true;

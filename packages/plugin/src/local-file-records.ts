@@ -16,7 +16,7 @@ type FileRecord = {
   file: LocalFile | null;
   /** What the file becomes when the current write is complete. After a crash it marks a file that may be cut off. */
   unfinishedWrite: LocalFile | null;
-  /** True while the note doc has an edit of this device that the relay may not have, so a delete of another device must not win. */
+  /** True from the moment that this device edits the note until the relay confirms that it has the edit. Until then a delete of another device must not win. */
   hasUnsentEdit: boolean;
 };
 
@@ -95,8 +95,22 @@ export class LocalFileRecords {
     return unfinishedWrites;
   }
 
-  async startWrite(fileId: string, unfinishedWrite: LocalFile, hasUnsentEdit: boolean): Promise<void> {
-    await this.saveRecord(fileId, { file: this.getFile(fileId) ?? null, unfinishedWrite, hasUnsentEdit });
+  async markUnsentEdit(fileId: string): Promise<void> {
+    if (!this.hasUnsentEdit(fileId)) {
+      const unfinishedWrite = this.records.get(fileId)?.unfinishedWrite ?? null;
+      await this.saveRecord(fileId, { file: this.getFile(fileId) ?? null, unfinishedWrite, hasUnsentEdit: true });
+    }
+  }
+
+  async confirmEdits(fileId: string): Promise<void> {
+    const record = this.records.get(fileId);
+    if (record?.hasUnsentEdit) {
+      await this.saveRecord(fileId, { ...record, hasUnsentEdit: false });
+    }
+  }
+
+  async startWrite(fileId: string, unfinishedWrite: LocalFile): Promise<void> {
+    await this.saveRecord(fileId, { file: this.getFile(fileId) ?? null, unfinishedWrite, hasUnsentEdit: this.hasUnsentEdit(fileId) });
   }
 
   async finishWrite(fileId: string): Promise<void> {
@@ -116,19 +130,20 @@ export class LocalFileRecords {
   }
 
   async saveFile(fileId: string, file: LocalFile): Promise<void> {
-    await this.saveRecord(fileId, { file, unfinishedWrite: null, hasUnsentEdit: false });
+    await this.saveRecord(fileId, { file, unfinishedWrite: null, hasUnsentEdit: this.hasUnsentEdit(fileId) });
   }
 
-  async saveUnsentEdit(fileId: string, file: LocalFile): Promise<void> {
-    await this.saveRecord(fileId, { file, unfinishedWrite: null, hasUnsentEdit: true });
-  }
-
+  /** Keeps the mark of an unsent edit, because the note doc still holds that edit. */
   async removeFile(fileId: string): Promise<void> {
-    this.records.delete(fileId);
-    await this.change([RECORDS_STORE], (transaction) => transaction.objectStore(RECORDS_STORE).delete(fileId));
+    await this.saveRecord(fileId, { file: null, unfinishedWrite: null, hasUnsentEdit: this.hasUnsentEdit(fileId) });
   }
 
   private async saveRecord(fileId: string, record: FileRecord): Promise<void> {
+    if (record.file === null && record.unfinishedWrite === null && !record.hasUnsentEdit) {
+      this.records.delete(fileId);
+      await this.change([RECORDS_STORE], (transaction) => transaction.objectStore(RECORDS_STORE).delete(fileId));
+      return;
+    }
     this.records.set(fileId, record);
     await this.change([RECORDS_STORE], (transaction) => transaction.objectStore(RECORDS_STORE).put(record, fileId));
   }

@@ -7,6 +7,7 @@ import {
   makeNotes,
   moveFile,
   readDevice,
+  readRelay,
   readTrash,
   removeFile,
   restartKilledApp,
@@ -14,6 +15,7 @@ import {
   startSync,
   useTestRelay,
   waitForAll,
+  waitForDevice,
   waitForRelay,
   waitUntil,
 } from "./devices";
@@ -32,6 +34,14 @@ async function goOffline(device: Device): Promise<() => Promise<void>> {
     device.settings.serverUrls = serverUrls;
     startSync(device);
   };
+}
+
+/** Closes the app when it has the new text of Plan.md in its database and not in the file yet. */
+async function closeBeforeWrite(device: Device, newText: string): Promise<void> {
+  await waitUntil(() => readRelay()["Plan.md"] === newText);
+  await Bun.sleep(100);
+  await closeApp(device);
+  expect(readDevice(device)["Plan.md"]).not.toBe(newText);
 }
 
 test("an edit made offline wins over a delete on another device", async () => {
@@ -79,6 +89,53 @@ test("text typed offline wins over a delete when Obsidian never saved it and the
   await goOnline();
 
   await waitForAll([laptop, phone], { "Plan.md": "First and second", "Keep.md": "Keep" });
+});
+
+for (const isReceiveOnly of [false, true]) {
+  const deviceName = isReceiveOnly ? "receive-only device" : "device";
+  test(`a ${deviceName} that closed before it wrote the edit of another device follows a later delete`, async () => {
+    const laptop = await shareFiles({ "Plan.md": "First", "Keep.md": "Keep" });
+    const phone = await joinDevice({ isReceiveOnly });
+    await editFile(laptop, "Plan.md", "First and second");
+    await closeBeforeWrite(phone, "First and second");
+    startSync(phone);
+    await waitForDevice(phone, { "Plan.md": "First and second", "Keep.md": "Keep" });
+
+    await removeFile(laptop, "Plan.md");
+
+    await waitForAll([laptop, phone], { "Keep.md": "Keep" });
+  });
+}
+
+test("a note that another device edited and then deleted while this one was closed does not come back", async () => {
+  const laptop = await shareFiles({ "Plan.md": "First", "Keep.md": "Keep" });
+  const phone = await joinDevice();
+  await editFile(laptop, "Plan.md", "First and second");
+  await closeBeforeWrite(phone, "First and second");
+  await removeFile(laptop, "Plan.md");
+  await waitForRelay({ "Keep.md": "Keep" });
+
+  startSync(phone);
+
+  await Bun.sleep(1000);
+  await waitForAll([laptop, phone], { "Keep.md": "Keep" });
+});
+
+test("a note moved out of the shared folder before Obsidian saved the typed text is deleted on the other device", async () => {
+  const laptop = await shareFiles({ "Plan.md": "First", "Keep.md": "Keep" });
+  const phone = await joinDevice({ folderPath: "Shared" });
+  const fileId = phone.folderSync!.findFileId("Shared/Plan.md")!;
+  const { noteText } = phone.folderSync!.openInEditor(fileId);
+  noteText.insert(noteText.length, " and second");
+  await Bun.sleep(800);
+
+  await moveFile(phone, "Shared/Plan.md", "Archive/Plan.md");
+  phone.folderSync!.closeInEditor(fileId);
+  await editFile(phone, "Archive/Plan.md", "First and second");
+
+  await Bun.sleep(1500);
+  await waitForAll([laptop], { "Keep.md": "Keep" });
+  expect(readDevice(phone)).toEqual({ "Archive/Plan.md": "First and second", "Shared/Keep.md": "Keep" });
 });
 
 test("text typed offline in an open note merges once with an edit of another device", async () => {
@@ -165,6 +222,21 @@ test("a new note of another device that arrives while the shared folder is moved
   expect(Object.keys(readDevice(phone))).toHaveLength(81);
   await waitForAll([laptop], { ...notes, "New.md": "New" });
 }, 10_000);
+
+test("a new note or image right after the shared folder was moved away deletes nothing", async () => {
+  const notes = makeNotes(10);
+  const laptop = await shareFiles(notes);
+  const phone = await joinDevice({ folderPath: "Shared" });
+  for (const path of Object.keys(notes)) {
+    await moveFile(phone, `Shared/${path}`, `Work/${path}`);
+  }
+
+  await phone.vault.create("Shared/Today.md", "Today");
+  await phone.vault.createBinary("Shared/image.png", new TextEncoder().encode("image").buffer);
+
+  await Bun.sleep(2500);
+  await waitForAll([laptop], { ...notes, "Today.md": "Today", "image.png": "image" });
+});
 
 test("a big folder that a person deletes while the app runs is deleted on the other device", async () => {
   const laptop = await shareFiles({ ...makeNotes(40), "Keep.md": "Keep" });

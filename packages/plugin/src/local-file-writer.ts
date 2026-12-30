@@ -1,4 +1,4 @@
-import { type DiskChange, isNotePath, isWholeFolderLost } from "@obsidian-collab/protocol";
+import { type DiskChange, isNotePath } from "@obsidian-collab/protocol";
 import { downloadBlob } from "./blob-transfer";
 import type { LocalChangeSender } from "./local-change-sender";
 import type { LocalFile, LocalFileRecords } from "./local-file-records";
@@ -15,8 +15,6 @@ export type LocalFileWriterOptions = {
   /** Null on a receive-only device. A file that changed on that device then stays as it is. */
   localChangeSender: LocalChangeSender | null;
   onDownloadWaiting: (fileId: string) => void;
-  /** Called when no synced file is on the disk any more. New files wait until LocalChangeSender found out why. */
-  onFilesGone: () => void;
 };
 
 /** Makes the local folder equal to the synced docs. It replaces, moves or trashes a file only when the records explain its content. */
@@ -104,7 +102,7 @@ export class LocalFileWriter {
 
   private async createFile(fileId: string, path: string): Promise<void> {
     const content = this.syncedDocs.getContent(fileId);
-    if (!this.isStillMissing(fileId, path) || content === undefined || (await this.areFilesGone())) {
+    if (!this.isStillMissing(fileId, path) || content === undefined || (await this.localChangeSender?.areFilesGone())) {
       return;
     }
     const localContent = await this.localFolder.readContent(path);
@@ -123,17 +121,6 @@ export class LocalFileWriter {
       return;
     }
     await this.write(fileId, { path, content }, () => this.localFolder.createNote(path, content));
-  }
-
-  /** A new file in a folder that was just moved away would look like proof that a person deleted all the others. */
-  private async areFilesGone(): Promise<boolean> {
-    const knownPaths = [...this.localFileRecords.listFiles().values()].map(({ path }) => path);
-    const canBeLost = this.localChangeSender !== null && isWholeFolderLost(knownPaths.length, knownPaths.length);
-    if (!canBeLost || (await this.localFolder.hasAnyFileOnDisk(knownPaths))) {
-      return false;
-    }
-    this.options.onFilesGone();
-    return true;
   }
 
   private isStillMissing(fileId: string, path: string): boolean {
@@ -161,8 +148,7 @@ export class LocalFileWriter {
       return;
     }
     const localContent = await this.localFolder.readContent(file.path);
-    const isLocalEditUnsent =
-      localContent !== file.content || this.localFileRecords.hasUnsentEdit(fileId) || this.syncedDocs.hasUnconfirmedEdit(fileId);
+    const isLocalEditUnsent = localContent !== file.content || this.localFileRecords.hasUnsentEdit(fileId);
     if (localContent !== null && !isLocalEditUnsent) {
       await this.localFolder.trashFile(file.path);
     }
@@ -188,7 +174,7 @@ export class LocalFileWriter {
 
   private async createAttachment(fileId: string, hash: string, bytes: ArrayBuffer): Promise<void> {
     const path = this.syncedDocs.findPath(fileId);
-    if (path === undefined || !this.isStillMissing(fileId, path) || (await this.areFilesGone())) {
+    if (path === undefined || !this.isStillMissing(fileId, path) || (await this.localChangeSender?.areFilesGone())) {
       return;
     }
     if (this.localFolder.hasFile(path)) {
@@ -199,7 +185,7 @@ export class LocalFileWriter {
   }
 
   private async write(fileId: string, newFile: LocalFile, changeVault: () => Promise<void>): Promise<void> {
-    await this.localFileRecords.startWrite(fileId, newFile, this.mayHoldUnsentEdit(fileId, newFile));
+    await this.localFileRecords.startWrite(fileId, newFile);
     try {
       await changeVault();
     } catch (error) {
@@ -212,13 +198,5 @@ export class LocalFileWriter {
       throw error;
     }
     await this.localFileRecords.finishWrite(fileId);
-  }
-
-  /** The note doc can hold text that a person typed in the editor and that the relay does not have. */
-  private mayHoldUnsentEdit(fileId: string, newFile: LocalFile): boolean {
-    const oldFile = this.localFileRecords.getFile(fileId);
-    const isTextChange = oldFile !== undefined && isNotePath(newFile.path) && oldFile.content !== newFile.content;
-    const isUnreceivedChange = isTextChange && !this.syncedDocs.isNoteReceived(fileId);
-    return isUnreceivedChange || this.localFileRecords.hasUnsentEdit(fileId) || this.syncedDocs.hasUnconfirmedEdit(fileId);
   }
 }

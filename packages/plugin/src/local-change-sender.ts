@@ -31,6 +31,8 @@ export type LocalChangeSenderOptions = {
   diskQueue: WorkQueue;
   secret: string;
   onUploadWaiting: () => void;
+  /** Called when no synced file is on the disk any more. New files wait until sendDeletes found out why. */
+  onFilesGone: () => void;
 };
 
 /**
@@ -92,7 +94,7 @@ export class LocalChangeSender {
       await this.sendNoteChange(fileId, path, text);
       return;
     }
-    if (!this.syncedDocs.isFolderReceived) {
+    if (!this.syncedDocs.isFolderReceived || (await this.areFilesGone())) {
       this.waitingNotePaths.add(path);
       return;
     }
@@ -112,6 +114,17 @@ export class LocalChangeSender {
       await this.moveSyncedFile(fileId, newPath);
     }
     await this.sendFile(newPath);
+  }
+
+  /** A new file in a folder that was just moved away would look like proof that a person deleted all the others. */
+  async areFilesGone(): Promise<boolean> {
+    const knownPaths = [...this.localFileRecords.listFiles().values()].map(({ path }) => path);
+    const canBeLost = isWholeFolderLost(knownPaths.length, knownPaths.length);
+    if (!canBeLost || (await this.localFolder.hasAnyFileOnDisk(knownPaths))) {
+      return false;
+    }
+    this.options.onFilesGone();
+    return true;
   }
 
   rememberDelete(path: string): void {
@@ -142,12 +155,7 @@ export class LocalChangeSender {
     if (this.waitingDeleteIds.delete(fileId)) {
       await this.sendDeleteOfUnchangedFile(fileId);
     }
-    const file = this.localFileRecords.getFile(fileId);
-    const isEditConfirmed = this.localFileRecords.hasUnsentEdit(fileId) && !this.syncedDocs.hasUnconfirmedEdit(fileId);
-    if (file !== undefined && isEditConfirmed) {
-      await this.localFileRecords.saveFile(fileId, file);
-    }
-    const path = file?.path ?? this.syncedDocs.findPath(fileId);
+    const path = this.localFileRecords.getFile(fileId)?.path ?? this.syncedDocs.findPath(fileId);
     if (path === undefined || !this.waitingNotePaths.delete(path)) {
       return;
     }
@@ -286,6 +294,10 @@ export class LocalChangeSender {
       this.addWaitingUpload(path);
       return;
     }
+    if (attachment.fileId === undefined && (await this.areFilesGone())) {
+      this.waitingUploadPaths.add(path);
+      return;
+    }
     await this.syncedDocs.changeFolder((folderDoc) => {
       if (attachment.fileId === undefined) {
         addAttachment(folderDoc, path, hash, fileId);
@@ -321,12 +333,8 @@ export class LocalChangeSender {
     const isReceived = this.syncedDocs.isNoteReceived(fileId);
     // An open editor puts the text in the note doc while the person types it, before the file changes. A file that was deleted and created again has other text.
     const isOpenInEditor = this.syncedDocs.isOpenInEditor(fileId) && !this.contentsAtDelete.has(fileId);
-    if (!isReceived && (isOpenInEditor || this.syncedDocs.getContent(fileId) === text)) {
-      await this.localFileRecords.saveUnsentEdit(fileId, { path, content: text });
-      return;
-    }
-    if (isOpenInEditor) {
-      await this.saveSentText(fileId, path, text);
+    if (isOpenInEditor || (!isReceived && this.syncedDocs.getContent(fileId) === text)) {
+      await this.localFileRecords.saveFile(fileId, { path, content: text });
       return;
     }
     if (!isReceived) {
@@ -341,15 +349,7 @@ export class LocalChangeSender {
       return;
     }
     await this.syncedDocs.changeText(fileId, mergedText);
-    await this.saveSentText(fileId, path, text);
-  }
-
-  private async saveSentText(fileId: string, path: string, text: string): Promise<void> {
-    if (this.syncedDocs.hasUnconfirmedEdit(fileId)) {
-      await this.localFileRecords.saveUnsentEdit(fileId, { path, content: text });
-    } else {
-      await this.localFileRecords.saveFile(fileId, { path, content: text });
-    }
+    await this.localFileRecords.saveFile(fileId, { path, content: text });
   }
 
   /** Returns true when the path belongs to a synced file that this device did not have yet, so the local file is not a new one. */

@@ -122,18 +122,38 @@ test("a delete made on a dead connection does not win over an edit of another de
   await waitForAll([laptop, phone], { "Plan.md": "First and second", "Keep.md": "Keep" });
 }, SLOW_TEST_MILLIS);
 
-test("a device whose connection died notices it by itself after an edit", async () => {
+test("an answer that was already on its way does not confirm text that the relay never got", async () => {
+  const laptop = await shareFiles({ "Plan.md": "First", "Keep.md": "Keep" });
+  const phone = await joinDevice();
+  const planId = phone.folderSync!.findFileId("Plan.md")!;
+  await closeApp(phone);
+  const relayProxy = await startWithSlowNote(phone, planId);
+  relayProxy.isDead = true;
+  const { noteText } = phone.folderSync!.openInEditor(planId);
+  noteText.insert(noteText.length, " and second");
+  relayProxy.releaseHeldFrames();
+  await Bun.sleep(600);
+  await editFile(phone, "Plan.md", "First and second");
+  await removeFile(laptop, "Plan.md");
+  await waitForRelay({ "Keep.md": "Keep" });
+
+  relayProxy.closeConnections();
+
+  await Bun.sleep(1200);
+  await waitForAll([laptop, phone], { "Plan.md": "First and second", "Keep.md": "Keep" });
+}, SLOW_TEST_MILLIS);
+
+test("a slow answer does not cost a device its connection", async () => {
   const laptop = await shareFiles({ "Plan.md": "First" });
   const phone = await joinDevice();
+  const planId = phone.folderSync!.findFileId("Plan.md")!;
   const relayProxy = await startWithProxy(phone);
-  relayProxy.isDead = true;
+  relayProxy.isFrameHeld = (docName) => docName === planId;
+  const statusCount = phone.statuses.length;
+
   await editFile(phone, "Plan.md", "First and second");
-  await waitUntil(() => phone.statuses.at(-1)?.kind === "offline");
-  expect(phone.statuses.at(-1)?.kind).not.toBe("offline");
+  await Bun.sleep(11_000);
 
-  await Bun.sleep(7000);
-  relayProxy.isDead = false;
-
-  await Bun.sleep(3000);
+  expect(phone.statuses.slice(statusCount).map(({ kind }) => kind)).not.toContain("offline");
   await waitForAll([laptop, phone], { "Plan.md": "First and second" });
 }, SLOW_TEST_MILLIS);

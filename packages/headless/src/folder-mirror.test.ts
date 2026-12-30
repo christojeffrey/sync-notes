@@ -730,6 +730,20 @@ test("a synced folder that is now a symbolic link is not deleted on the other de
   expect(readFileSync(join(outsideFolder, "note.md"), "utf8")).toBe("text");
 });
 
+test("a device whose synced files are all behind a symbolic link still gets new files", async () => {
+  const { pi, mac } = await startPair({ "folder/a.md": "a", "folder/b.md": "b", "folder/c.md": "c" });
+  const outsideFolder = join(makeFolder(), "folder");
+  renameSync(join(pi.folderPath, "folder"), outsideFolder);
+  symlinkSync(outsideFolder, join(pi.folderPath, "folder"));
+
+  mac.write("new.md", "new");
+  await mac.sync();
+  await pi.sync();
+
+  expect(readFileSync(join(pi.folderPath, "new.md"), "utf8")).toBe("new");
+  expect(mac.list()).toEqual(["folder/a.md", "folder/b.md", "folder/c.md", "new.md"]);
+});
+
 test("the state file of the first version opens, and a restart sends and writes nothing", async () => {
   const { relay, pi } = await startPair({ "note.md": "text", "image.png": "image" });
   pi.stop();
