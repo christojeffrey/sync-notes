@@ -1,5 +1,9 @@
 import * as Y from "yjs";
 import { getNoteText } from "@obsidian-collab/protocol";
+import { hashBytes } from "./blob-client";
+
+/** The hash of a file with no content. */
+export const EMPTY_HASH = hashBytes(new Uint8Array());
 
 export function encodeNoteText(noteDoc: Y.Doc): Uint8Array<ArrayBuffer> {
   return new TextEncoder().encode(getNoteText(noteDoc).toString());

@@ -15,8 +15,6 @@ export type FolderMirrorOptions = {
   blobClient: BlobClient;
   /** True: files on disk follow the relay, and no local change is sent. */
   isDownloadOnly: boolean;
-  maxLocalDeletes: number;
-  maxRemoteDeletes: number;
   log: (message: string) => void;
 };
 

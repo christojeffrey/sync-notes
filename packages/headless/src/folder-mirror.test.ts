@@ -21,7 +21,6 @@ import { SyncConnection } from "@obsidian-collab/plugin/src/sync-connection";
 import { addFile, deleteFile, findFileId, getAttachmentHashes, getFilePaths, getNoteText, renameFile } from "@obsidian-collab/protocol";
 import { startSyncServer } from "@obsidian-collab/server/src/sync-server";
 import { BlobClient } from "./blob-client";
-import { TooManyDeletesError } from "./delete-limit";
 import { FolderMirror } from "./folder-mirror";
 import { LocalFolder } from "./local-folder";
 import { SyncLoop } from "./sync-loop";
@@ -31,7 +30,6 @@ Object.assign(globalThis, { window: globalThis });
 
 const SECRET = "test-secret";
 const cleanups: (() => unknown)[] = [];
-/** One more than the limits of a TestDevice. */
 const FOUR_NOTES = { "1.md": "1", "2.md": "2", "3.md": "3", "4.md": "4" };
 
 afterEach(() => {
@@ -93,8 +91,6 @@ class TestDevice {
       syncedFileStore: new SyncedFileStore(this.stateDatabase),
       blobClient: new BlobClient(this.relay.serverUrl, SECRET),
       isDownloadOnly: this.isDownloadOnly,
-      maxLocalDeletes: 3,
-      maxRemoteDeletes: 3,
       log: (message) => this.logs.push(message),
     });
     return this.folderMirror;
@@ -364,14 +360,59 @@ test("a change wins over a delete of the same note", async () => {
   }
 });
 
-test("an emptied folder stops the sync and deletes nothing on the other device", async () => {
+test("a folder that lost all its files gets them back and deletes nothing on the other device", async () => {
   const { pi, mac } = await startPair(FOUR_NOTES);
 
   pi.list().forEach((path) => pi.remove(path));
-
-  await expect(pi.sync()).rejects.toBeInstanceOf(TooManyDeletesError);
+  await pi.sync();
   await mac.sync();
-  expect(mac.list()).toEqual(["1.md", "2.md", "3.md", "4.md"]);
+
+  for (const device of [pi, mac]) {
+    expect(device.list()).toEqual(["1.md", "2.md", "3.md", "4.md"]);
+  }
+  expect(pi.read("1.md")).toBe("1");
+});
+
+test("a person can delete many files at once", async () => {
+  const importedNotes = Object.fromEntries(Array.from({ length: 30 }, (_, index) => [`Import/${index}.md`, `${index}`]));
+  const { pi, mac } = await startPair({ ...importedNotes, "Keep.md": "Keep" });
+
+  Object.keys(importedNotes).forEach((path) => pi.remove(path));
+  await pi.sync();
+  await mac.sync();
+
+  expect(mac.list()).toEqual(["Keep.md"]);
+  expect(mac.read(".trash/Import/7.md")).toBe("7");
+});
+
+test("files that became empty while the client was stopped get their content back", async () => {
+  const { pi, mac } = await startPair({ ...FOUR_NOTES, "image.png": "pixels" });
+  pi.stop();
+  pi.list().forEach((path) => pi.write(path, ""));
+
+  pi.start();
+  await pi.sync();
+  await mac.sync();
+
+  for (const device of [pi, mac]) {
+    expect(device.list().map((path) => device.read(path))).toEqual(["1", "2", "3", "4", "pixels"]);
+  }
+});
+
+test("a download-only device does not send a delete that an earlier session left unsent", async () => {
+  const { relay, pi } = await startPair({ "a.md": "a", "b.md": "b" });
+  pi.stop();
+  const syncedFileStore = new SyncedFileStore(pi.stateDatabase);
+  const folderDoc = new Y.Doc();
+  Y.applyUpdate(folderDoc, syncedFileStore.loadFolderState()!);
+  deleteFile(folderDoc, findFileId(folderDoc, "a.md")!);
+  syncedFileStore.saveFolderState(Y.encodeStateAsUpdate(folderDoc));
+
+  pi.isDownloadOnly = true;
+  pi.start();
+  await pi.sync();
+
+  expect(findFileId(relay.readDoc("folder"), "a.md")).toBeDefined();
 });
 
 test("a download-only device receives files and sends nothing", async () => {
@@ -446,84 +487,6 @@ test("a note that is not UTF-8 is not sent and stays unchanged", async () => {
   expect(pi.logs.some((log) => log.startsWith("Failed latin1.md"))).toBe(true);
 });
 
-test("too many deletes from another device stop the sync and change nothing on disk", async () => {
-  const { relay, pi } = await startPair(FOUR_NOTES);
-  const phone = await connectRemoteDevice(relay);
-
-  pi.list().forEach((path) => phone.delete(path));
-  await waitForRelay();
-
-  await expect(pi.sync()).rejects.toThrow("MAX_REMOTE_DELETES");
-  expect(pi.list()).toEqual(["1.md", "2.md", "3.md", "4.md"]);
-  expect(pi.has(".trash")).toBe(false);
-});
-
-test("too many notes that another device emptied stop the sync and change nothing on disk", async () => {
-  const { relay, pi } = await startPair(FOUR_NOTES);
-  const phone = await connectRemoteDevice(relay);
-
-  pi.list().forEach((path) => phone.emptyNote(path));
-  await waitForRelay();
-
-  await expect(pi.sync()).rejects.toBeInstanceOf(TooManyDeletesError);
-  expect(pi.list().map((path) => pi.read(path))).toEqual(["1", "2", "3", "4"]);
-});
-
-test("deletes from another device that arrive in small groups reach the limit too", async () => {
-  const { relay, pi } = await startPair(FOUR_NOTES);
-  const phone = await connectRemoteDevice(relay);
-
-  phone.delete("1.md");
-  phone.delete("2.md");
-  await waitForRelay();
-  await pi.sync();
-  phone.delete("3.md");
-  phone.delete("4.md");
-  await waitForRelay();
-
-  await expect(pi.sync()).rejects.toBeInstanceOf(TooManyDeletesError);
-  expect(pi.list()).toEqual(["3.md", "4.md"]);
-});
-
-test("a device that refused a mass delete sends its files to every device after its state is removed", async () => {
-  const { relay, pi, mac } = await startPair(FOUR_NOTES);
-  const phone = await connectRemoteDevice(relay);
-  pi.list().forEach((path) => phone.delete(path));
-  await waitForRelay();
-  await expect(pi.sync()).rejects.toBeInstanceOf(TooManyDeletesError);
-  pi.stop();
-  mac.stop();
-
-  pi.stateDatabase = new Database(":memory:");
-  pi.start();
-  await waitFor(async () => {
-    await pi.syncOnce();
-    return getFilePaths(relay.readDoc("folder")).size === 4;
-  });
-  const newDevice = new TestDevice(relay);
-  newDevice.start();
-  await newDevice.sync();
-
-  expect(newDevice.list()).toEqual(["1.md", "2.md", "3.md", "4.md"]);
-  expect(newDevice.read("1.md")).toBe("1");
-});
-
-test("a device that refused a mass emptying keeps the texts under conflict names after its state is removed", async () => {
-  const { relay, pi } = await startPair(FOUR_NOTES);
-  const phone = await connectRemoteDevice(relay);
-  pi.list().forEach((path) => phone.emptyNote(path));
-  await waitForRelay();
-  await expect(pi.sync()).rejects.toBeInstanceOf(TooManyDeletesError);
-  pi.stop();
-
-  pi.stateDatabase = new Database(":memory:");
-  pi.start();
-  await pi.sync();
-
-  expect(pi.read("1.md")).toBe("");
-  expect(pi.read("1 (conflict).md")).toBe("1");
-});
-
 test("a note that another device emptied keeps its old text in .trash", async () => {
   const { relay, pi } = await startPair({ "note.md": "old text" });
   const phone = await connectRemoteDevice(relay);
@@ -534,30 +497,6 @@ test("a note that another device emptied keeps its old text in .trash", async ()
 
   expect(pi.read("note.md")).toBe("");
   expect(pi.read(".trash/note.md")).toBe("old text");
-});
-
-test("too many files that became empty on disk stop the sync and are not sent", async () => {
-  const { pi, mac } = await startPair(FOUR_NOTES);
-
-  pi.list().forEach((path) => pi.write(path, ""));
-
-  await expect(pi.sync()).rejects.toThrow("MAX_LOCAL_DELETES");
-  await mac.sync();
-  expect(mac.list().map((path) => mac.read(path))).toEqual(["1", "2", "3", "4"]);
-});
-
-test("local deletes in small groups reach the limit too", async () => {
-  const { pi, mac } = await startPair(FOUR_NOTES);
-
-  pi.remove("1.md");
-  pi.remove("2.md");
-  await pi.sync();
-  pi.remove("3.md");
-  pi.remove("4.md");
-
-  await expect(pi.sync()).rejects.toBeInstanceOf(TooManyDeletesError);
-  await mac.sync();
-  expect(mac.list()).toEqual(["3.md", "4.md"]);
 });
 
 test("a received edit that was written right before a crash is not sent back as a second edit", async () => {
