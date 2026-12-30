@@ -7,9 +7,12 @@ import {
   editFile,
   joinDevice,
   makeDevice,
+  moveToServer,
   PASSWORD,
   readDevice,
   readRelay,
+  readServerKey,
+  removeFile,
   readServerAddress,
   relayTrust,
   shareFiles,
@@ -75,8 +78,7 @@ test("the check of an address says what is wrong with it", async () => {
 test("a device skips an address that does not work and another server's address, and uses the next one", async () => {
   await shareFiles({ "Plan.md": "First" });
   const [serverUrl] = makeDevice().settings.serverUrls;
-  const accepted = await checkServer(serverUrl!, { vaultName: "test", password: PASSWORD, serverKey: null });
-  const { serverKey } = accepted as { serverKey: string };
+  const serverKey = await readServerKey(serverUrl!);
   const phone = makeDevice({}, { serverUrls: [UNREACHABLE_URL, startOtherRelay(), serverUrl!], serverKey });
 
   startSync(phone);
@@ -141,4 +143,47 @@ test("a device ignores notes that another server sends before it proves who it i
 
   expect(readRelay()).toEqual({ "Plan.md": "First" });
   await stranger.stop(true);
+}, 15000);
+
+test("a device that moves to another server with other notes is refused, until its vault is empty", async () => {
+  const otherUrl = startOtherRelay();
+  const stranger = makeDevice({ "Plan.md": "Other plan" }, { serverUrls: [otherUrl] });
+  startSync(stranger);
+  await waitUntil(() => stranger.statuses.at(-1)?.kind === "synced");
+  const laptop = await shareFiles({ "Plan.md": "My plan", "Private.md": "Private" });
+  const ownUrl = laptop.settings.serverUrls[0]!;
+  await moveToServer(laptop, ownUrl);
+
+  await moveToServer(laptop, otherUrl);
+  await waitUntil(() => laptop.statuses.at(-1)?.kind === "joinRefused");
+
+  expect(laptop.statuses.at(-1)?.kind).toBe("joinRefused");
+  expect(laptop.folderSync!.findFileId("Plan.md")).toBeUndefined();
+  expect(readDevice(laptop)).toEqual({ "Plan.md": "My plan", "Private.md": "Private" });
+  expect(readDevice(stranger)).toEqual({ "Plan.md": "Other plan" });
+
+  Object.keys(readDevice(laptop)).forEach((path) => laptop.vault.removeFile(path));
+  await moveToServer(laptop, otherUrl);
+  await waitForDevice(laptop, { "Plan.md": "Other plan" });
+  await waitForDevice(stranger, { "Plan.md": "Other plan" });
+  expect(readRelay()).toEqual({ "Plan.md": "My plan", "Private.md": "Private" });
+}, 15000);
+
+test("devices that share notes move to a new empty server one after the other without conflicts", async () => {
+  const laptop = await shareFiles({ "Plan.md": "My plan", "Old.md": "Old" });
+  const phone = await joinDevice();
+  const ownUrl = laptop.settings.serverUrls[0]!;
+  await moveToServer(laptop, ownUrl);
+  await moveToServer(phone, ownUrl);
+  const newUrl = startOtherRelay();
+
+  await moveToServer(laptop, newUrl);
+  await waitUntil(() => laptop.statuses.at(-1)?.kind === "synced");
+  await moveToServer(phone, newUrl);
+  await waitUntil(() => phone.statuses.at(-1)?.kind === "synced");
+  await editFile(phone, "Plan.md", "New plan");
+  await removeFile(phone, "Old.md");
+
+  await waitForDevice(laptop, { "Plan.md": "New plan" });
+  expect(readDevice(phone)).toEqual({ "Plan.md": "New plan" });
 }, 15000);

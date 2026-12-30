@@ -215,7 +215,7 @@ export function startSyncServer({ port, password, database, blobFolderPath, isTr
       const signature = await sign(newHello.nonce);
       socket.send(JSON.stringify({ serverKey, signature, nonce, isPasswordNeeded: !isTrusted }));
       if (isTrusted) {
-        welcomeDevice(socket, null);
+        await welcomeDevice(socket, newHello.nonce);
       }
       return;
     }
@@ -226,11 +226,12 @@ export function startSyncServer({ port, password, database, blobFolderPath, isTr
       socket.close(WRONG_PASSWORD_CLOSE_CODE, "wrong password");
       return;
     }
-    const serverProof = await provePassword(password, "server", hello.nonce, serverKey);
-    welcomeDevice(socket, serverProof);
+    await welcomeDevice(socket, hello.nonce);
   }
 
-  function welcomeDevice(socket: SyncSocket, proof: string | null): void {
+  async function welcomeDevice(socket: SyncSocket, deviceNonce: string): Promise<void> {
+    const { serverKey } = await serverIdentity;
+    const proof = await provePassword(password, "server", deviceNonce, serverKey);
     if (socket.readyState !== WebSocket.OPEN) {
       return;
     }

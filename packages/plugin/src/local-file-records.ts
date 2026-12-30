@@ -4,6 +4,15 @@ const RECORDS_STORE = "records";
 const FOLDER_STORE = "folder";
 const JOINED_PLACE_KEY = "joinedPlace";
 
+export type JoinedPlace = {
+  vaultId: string;
+  folderPath: string;
+  /** The key of the server that this device syncs with. */
+  serverKey: string | null;
+  /** The key of the server at the join. It names the local databases of the docs, which stay when the server gets a new key. */
+  firstServerKey: string | null;
+};
+
 export type LocalFile = {
   /** Relative to the shared folder. */
   path: string;
@@ -26,7 +35,7 @@ type FileRecord = {
 export class LocalFileRecords {
   private readonly records = new Map<string, FileRecord>();
   private database: IDBDatabase | null = null;
-  private loadedJoinedPlace: string | null = null;
+  private loadedJoinedPlace: JoinedPlace | null = null;
 
   constructor(private readonly databaseName: string) {}
 
@@ -37,27 +46,33 @@ export class LocalFileRecords {
     const recordEntries: { k: string; v: FileRecord }[] = await getAllKeysValues(transaction.objectStore(RECORDS_STORE));
     recordEntries.forEach(({ k: fileId, v: record }) => this.records.set(fileId, record));
     const folderStore = database.transaction(FOLDER_STORE, "readonly").objectStore(FOLDER_STORE);
-    const joinedPlace = await get(folderStore, JOINED_PLACE_KEY);
-    this.loadedJoinedPlace = typeof joinedPlace === "string" ? joinedPlace : null;
+    this.loadedJoinedPlace = ((await get(folderStore, JOINED_PLACE_KEY)) as unknown as JoinedPlace | undefined) ?? null;
   }
 
   close(): void {
     this.database?.close();
   }
 
-  /** The vault and folder that these records are about, or null when this device never joined. */
-  get joinedPlace(): string | null {
+  /** The vault, folder and server that these records are about, or null when this device never joined. */
+  get joinedPlace(): JoinedPlace | null {
     return this.loadedJoinedPlace;
   }
 
   /** Forgets every file, because records of another vault or folder would turn its missing files into deletes. */
-  async startPlace(place: string): Promise<void> {
+  async startPlace(place: JoinedPlace): Promise<void> {
     this.records.clear();
     this.loadedJoinedPlace = place;
     await this.change([RECORDS_STORE, FOLDER_STORE], (transaction) => {
       transaction.objectStore(RECORDS_STORE).clear();
       transaction.objectStore(FOLDER_STORE).put(place, JOINED_PLACE_KEY);
     });
+  }
+
+  /** Keeps the records, because the server with this key has the same notes. */
+  async changeServerKey(serverKey: string | null): Promise<void> {
+    const place = { ...this.loadedJoinedPlace!, serverKey };
+    this.loadedJoinedPlace = place;
+    await this.change([FOLDER_STORE], (transaction) => transaction.objectStore(FOLDER_STORE).put(place, JOINED_PLACE_KEY));
   }
 
   getFile(fileId: string): LocalFile | undefined {

@@ -6,14 +6,16 @@
 export type DeviceHello = { vaultId: string; nonce: string };
 export type ServerHello = { serverKey: string; signature: string; nonce: string; isPasswordNeeded: boolean };
 export type PasswordProof = { proof: string };
-/** `proof` shows that the relay knows the password too. It is null for a device that needs no password. */
-export type Welcome = { blobToken: string; proof: string | null };
+/** `proof` shows that the relay knows the password too. */
+export type Welcome = { blobToken: string; proof: string };
 
 export type DeviceCredentials = {
   vaultName: string;
   password: string;
   /** The public key of the relay that has the notes, or null to accept any relay. */
   serverKey: string | null;
+  /** True: the relay must prove the password also when it asks for none. Otherwise a stranger's relay is accepted by not asking. */
+  mustServerProvePassword?: boolean;
 };
 
 export type HandshakeResult =
@@ -74,7 +76,9 @@ export class DeviceHandshake {
   }
 
   private async readWelcome({ blobToken, proof }: Welcome, { serverKey, isPasswordNeeded }: ServerHello): Promise<HandshakeResult> {
-    if (isPasswordNeeded && proof !== (await provePassword(this.credentials.password, "server", this.nonce, serverKey))) {
+    const { password, mustServerProvePassword } = this.credentials;
+    const isProofNeeded = isPasswordNeeded || mustServerProvePassword === true;
+    if (isProofNeeded && proof !== (await provePassword(password, "server", this.nonce, serverKey))) {
       return { kind: "differentServer" };
     }
     return { kind: "accepted", serverKey, blobToken };

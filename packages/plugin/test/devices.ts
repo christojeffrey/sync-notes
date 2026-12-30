@@ -58,6 +58,20 @@ export function useTestRelay(): void {
   });
 }
 
+export async function readServerKey(serverUrl: string): Promise<string> {
+  const result = await checkServer(serverUrl, { vaultName: VAULT_NAME, password: PASSWORD, serverKey: null });
+  return (result as { serverKey: string }).serverKey;
+}
+
+/** Points the device to this server, as when a person removes every address and adds another one. */
+export async function moveToServer(device: Device, serverUrl: string): Promise<void> {
+  await device.folderSync!.stop();
+  device.settings.serverUrls = [serverUrl];
+  device.settings.serverKey = await readServerKey(serverUrl);
+  device.statuses.length = 0;
+  startSync(device);
+}
+
 /** Starts a relay that has the same password and its own notes. Returns its URL. */
 export function startOtherRelay(): string {
   const otherDatabase = new Database(":memory:");

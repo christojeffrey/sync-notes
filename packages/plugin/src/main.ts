@@ -20,6 +20,10 @@ export default class SyncNotesPlugin extends Plugin {
 
   async onload(): Promise<void> {
     this.settings = { ...DEFAULT_SETTINGS, ...((await this.loadData()) as Partial<SyncNotesSettings> | null) };
+    if (this.settings.serverKey === null) {
+      // Only the form for a new address saves the key. An address from an older version has none, and any server could answer there.
+      this.settings.serverUrls = [];
+    }
     if (this.settings.deviceName === "") {
       this.settings.deviceName = await readDeviceName();
     }

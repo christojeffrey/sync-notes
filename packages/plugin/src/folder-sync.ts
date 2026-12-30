@@ -16,6 +16,7 @@ import { LocalFileWriter } from "./local-file-writer";
 import { LocalFolder, listFilesIn } from "./local-folder";
 import { BlobTransfer } from "./blob-transfer";
 import type { SyncNotesSettings } from "./settings";
+import { ServerFileIds } from "./server-file-ids";
 import { type ConnectionStatus, SyncConnection } from "./sync-connection";
 import { SyncedDocs } from "./synced-docs";
 import { QueueStoppedError, WorkQueue } from "./work-queue";
@@ -49,6 +50,7 @@ export class FolderSync {
   private readonly app: App;
   private readonly settings: SyncNotesSettings;
   private readonly connection: SyncConnection;
+  private readonly serverFileIds: ServerFileIds;
   private readonly syncedDocs: SyncedDocs;
   private readonly localFolder: LocalFolder;
   private readonly localFileRecords: LocalFileRecords;
@@ -80,9 +82,11 @@ export class FolderSync {
     // The settings tab changes its object on each keystroke, also when the person never clicks Connect.
     this.settings = { ...options.settings };
     const { serverUrls, serverKey, vaultName, folderPath, isReceiveOnly } = this.settings;
+    const credentials = { vaultName, password: options.password, serverKey };
+    this.serverFileIds = new ServerFileIds(serverUrls, credentials, (status) => this.applyConnectionStatus(status));
     this.connection = new SyncConnection(
       serverUrls,
-      { vaultName, password: options.password, serverKey },
+      credentials,
       {
         onDocSynced: (docName, hasRelayEveryEdit) => this.applyRelayState(docName, hasRelayEveryEdit),
         onStatusChange: (status) => this.applyConnectionStatus(status),
@@ -91,7 +95,7 @@ export class FolderSync {
     );
     this.syncedDocs = new SyncedDocs({
       connection: this.connection,
-      toLocalDatabaseName: (docName) => this.toLocalDatabaseName(`${toVaultId(vaultName)}/${docName}`),
+      toLocalDatabaseName: (docName) => this.toLocalDatabaseName(`${toVaultId(vaultName)}/${this.docsServerKey}/${docName}`),
       onNoteTextChange: (fileId) => this.scheduleNoteWrite(fileId),
       onLocalNoteEdit: (fileId) => this.saveRecordChange(fileId, this.localFileRecords.markUnsentEdit(fileId)),
     });
@@ -119,7 +123,14 @@ export class FolderSync {
   }
 
   async start(): Promise<void> {
-    await Promise.all([this.syncedDocs.load(), this.localFileRecords.load()]);
+    await this.localFileRecords.load();
+    if (this.hasServerChanged) {
+      await this.compareNewServer();
+    }
+    if (this.isStopped) {
+      return;
+    }
+    await this.syncedDocs.load();
     if (this.isStopped) {
       return;
     }
@@ -137,6 +148,7 @@ export class FolderSync {
   /** Resolves when the last disk change is finished, so that the next FolderSync does not share the folder with this one. */
   async stop(): Promise<void> {
     this.isStopped = true;
+    this.serverFileIds.stop();
     this.connection.disconnect();
     this.vaultEventRefs.forEach((eventRef) => this.app.vault.offref(eventRef));
     this.noteWriteTimers.forEach((timer) => window.clearTimeout(timer));
@@ -150,7 +162,8 @@ export class FolderSync {
 
   findFileId(vaultPath: string): string | undefined {
     const path = this.localFolder.toRelativePath(vaultPath);
-    return path === null ? undefined : this.localFileRecords.findFileId(path);
+    // Without a join the records are about another vault, folder or server.
+    return path === null || !this.hasJoined ? undefined : this.localFileRecords.findFileId(path);
   }
 
   /**
@@ -178,13 +191,38 @@ export class FolderSync {
     this.scheduleNoteWrite(fileId);
   }
 
-  /** The vault on the relay and the folder on this device. A change of either one needs a new join. */
-  private get place(): string {
-    return JSON.stringify([toVaultId(this.settings.vaultName), this.settings.folderPath]);
+  /** A change of the vault name or the folder needs a new join. */
+  private get hasJoinedVault(): boolean {
+    const { joinedPlace } = this.localFileRecords;
+    return joinedPlace?.vaultId === toVaultId(this.settings.vaultName) && joinedPlace.folderPath === this.settings.folderPath;
   }
 
   private get hasJoined(): boolean {
-    return this.localFileRecords.joinedPlace === this.place;
+    return this.hasJoinedVault && this.localFileRecords.joinedPlace!.serverKey === this.settings.serverKey;
+  }
+
+  private get hasServerChanged(): boolean {
+    return this.hasJoinedVault && !this.hasJoined;
+  }
+
+  /** The docs of two servers stay apart, because a server must not get the notes that belong to another one. */
+  private get docsServerKey(): string | null {
+    return this.hasJoined ? this.localFileRecords.joinedPlace!.firstServerKey : this.settings.serverKey;
+  }
+
+  /**
+   * A server that lost its database comes back empty, or with the files that another device sent again, and this device goes on.
+   * A server with only other files needs a new join, as a device that never synced does.
+   */
+  private async compareNewServer(): Promise<void> {
+    const serverFileIds = await this.serverFileIds.read();
+    if (serverFileIds === null) {
+      return;
+    }
+    const hasSameFiles = [...this.localFileRecords.listFiles().keys()].some((fileId) => serverFileIds.has(fileId));
+    if (serverFileIds.size === 0 || hasSameFiles) {
+      await this.localFileRecords.changeServerKey(this.settings.serverKey);
+    }
   }
 
   private async join(): Promise<void> {
@@ -200,7 +238,8 @@ export class FolderSync {
       return;
     }
     // Saved before the first file, so that an interrupted join goes on after a restart.
-    await this.localFileRecords.startPlace(this.place);
+    const { vaultName, folderPath, serverKey } = this.settings;
+    await this.localFileRecords.startPlace({ vaultId: toVaultId(vaultName), folderPath, serverKey, firstServerKey: serverKey });
     if (!this.isStopped) {
       await this.startFileSync();
     }

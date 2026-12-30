@@ -48,7 +48,7 @@ Turn on "Download only" in "More options" before you add an address on a device 
 
 ## The plugin refuses to connect
 
-A device can lose its sync state, for example when its browser storage is cleared or the vault is copied to another device. The plugin then refuses to connect while the folder has files, because it would duplicate every note. It also refuses when you change the vault name to one that already has notes on the server.
+A device can lose its sync state, for example when its browser storage is cleared or the vault is copied to another device. The plugin then refuses to connect while the folder has files, because it would duplicate every note. It also refuses when you change the vault name to one that already has notes on the server, or when you move to a server with other notes.
 
 Move the files to another place, connect, and copy back what is missing.
 

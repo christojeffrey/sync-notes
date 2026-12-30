@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { toVaultId } from "@obsidian-collab/protocol";
 import { BlobClient } from "./blob-client";
 import { FolderMirror, WrongPasswordError } from "./folder-mirror";
 import { LocalFolder } from "./local-folder";
@@ -26,12 +27,17 @@ mkdirSync(dirname(statePath), { recursive: true });
 const database = new Database(statePath, { create: true });
 database.run("PRAGMA journal_mode = WAL");
 
+const syncedFileStore = new SyncedFileStore(database);
+if (!syncedFileStore.joinPlace(toVaultId(vaultName), folderPath)) {
+  stopForAttention(`The state file ${statePath} is about another vault or folder. Set STATE_PATH to a new file.`);
+}
+
 const folderMirror = new FolderMirror({
   serverUrl,
   vaultName,
   password,
   localFolder: new LocalFolder(folderPath),
-  syncedFileStore: new SyncedFileStore(database),
+  syncedFileStore,
   blobClient: new BlobClient(serverUrl),
   isDownloadOnly: process.env.DOWNLOAD_ONLY === "1",
   log: (message) => console.log(message),

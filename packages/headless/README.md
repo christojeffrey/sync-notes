@@ -39,6 +39,7 @@ journalctl --user -u collab-headless -f
 
 | Variable | Use |
 |---|---|
+| `STATE_PATH` | Remembers what was synced. Use a new file when you change the vault name, the folder or the server. |
 | `VAULT_NAME` | The vault name in the Sync Notes settings of the other devices. |
 | `DOWNLOAD_ONLY=1` | Files follow the server, and no local change is sent. |
 
@@ -47,6 +48,7 @@ The service exits with code 2 and does not start again by itself in these cases.
 - The server refuses the password.
 - A setting is missing.
 - The shared folder does not exist.
+- The state file is about another vault or folder.
 
 ## What happens in a conflict
 

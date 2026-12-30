@@ -95,7 +95,8 @@ export class AddAddressForm {
     const password = this.password === "" ? (secretStorage.getSecret(PASSWORD_ID) ?? "") : this.password;
     const result = await checkServer(serverUrl, { vaultName: settings.vaultName, password, serverKey: settings.serverKey });
     this.isChecking = false;
-    if (!this.formEl!.isConnected) {
+    if (this.plugin.settingTab.addAddressForm !== this) {
+      // The person clicked Cancel, opened another form, or closed the settings.
       return;
     }
     if (result.kind !== "accepted") {

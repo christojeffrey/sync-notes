@@ -46,8 +46,8 @@ type Relay = {
   writeDoc: (docName: string, change: (doc: Y.Doc) => void) => void;
 };
 
-function startRelay(database = new Database(":memory:")): Relay {
-  const server = startSyncServer({ port: 0, password: PASSWORD, database, blobFolderPath: makeFolder(), isTrustedDevice: async () => false });
+function startRelay(database = new Database(":memory:"), { password = PASSWORD, isDeviceTrusted = false } = {}): Relay {
+  const server = startSyncServer({ port: 0, password, database, blobFolderPath: makeFolder(), isTrustedDevice: async () => isDeviceTrusted });
   cleanups.push(() => server.stop(true));
   const readDoc = (docName: string) => {
     const doc = new Y.Doc();
@@ -779,6 +779,23 @@ test("the loop sends and receives changes that the watcher and the relay report"
 
   await waitFor(() => mac.list().join() === "edit.md,new/deep/note.md,renamed/move.md" && mac.read("edit.md") === "one changed");
 }, 20000);
+
+test("a server that asks for no password gets notes only when it knows the password", async () => {
+  const strangerRelay = startRelay(undefined, { password: "another-password", isDeviceTrusted: true });
+  const pi = new TestDevice(strangerRelay);
+  pi.write("Secret.md", "secret");
+  pi.start();
+  await waitFor(() => pi.logs.includes("Connection: differentServer"));
+  await pi.syncOnce();
+  expect(getFilePaths(strangerRelay.readDoc("folder")).size).toBe(0);
+  pi.stop();
+
+  pi.relay = startRelay(undefined, { isDeviceTrusted: true });
+  pi.start();
+  await pi.sync();
+
+  expect([...getFilePaths(pi.relay.readDoc("folder")).values()]).toEqual(["Secret.md"]);
+});
 
 async function waitFor(condition: () => boolean | Promise<boolean>): Promise<void> {
   for (let attempt = 0; attempt < 750; attempt++) {

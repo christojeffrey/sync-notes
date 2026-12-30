@@ -31,7 +31,22 @@ export class SyncedFileStore {
     this.createTable("synced_files");
     this.createTable("pending_writes");
     database.run("CREATE TABLE IF NOT EXISTS folder_state (id INTEGER PRIMARY KEY CHECK (id = 1), state BLOB NOT NULL)");
+    database.run("CREATE TABLE IF NOT EXISTS joined_place (id INTEGER PRIMARY KEY CHECK (id = 1), place TEXT NOT NULL)");
     this.syncedFiles = new Map(this.loadRows("synced_files").map((syncedFile) => [syncedFile.fileId, syncedFile]));
+  }
+
+  /**
+   * Ties this state to a vault and a folder. Returns false when it is about another one:
+   * its files would then turn into deletes, or into notes of the wrong vault.
+   */
+  joinPlace(vaultId: string, folderPath: string): boolean {
+    const place = JSON.stringify([vaultId, folderPath]);
+    const joinedPlace = this.database.query<{ place: string }, []>("SELECT place FROM joined_place").get()?.place;
+    if (joinedPlace === undefined && this.loadFolderState() === null && this.syncedFiles.size === 0) {
+      this.database.run("INSERT INTO joined_place (id, place) VALUES (1, ?)", [place]);
+      return true;
+    }
+    return joinedPlace === place;
   }
 
   listSyncedFiles(): SyncedFile[] {
