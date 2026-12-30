@@ -1,5 +1,5 @@
 import { requestUrl } from "obsidian";
-import { DEFAULT_RELAY_PORT, RELAY_ANSWER, RELAY_CHECK_PATH } from "@obsidian-collab/protocol";
+import { RELAY_ANSWER, RELAY_CHECK_PATH, RELAY_PORT } from "@obsidian-collab/protocol";
 
 const CHECK_TIMEOUT_MILLIS = 3000;
 const TAILSCALE_TIMEOUT_MILLIS = 5000;
@@ -19,7 +19,7 @@ export type TailscaleStatus = { Self: TailscaleDevice; Peer: Record<string, Tail
 export async function findRelayUrls(readStatus: () => Promise<TailscaleStatus> = readTailscaleStatus): Promise<string[]> {
   const status = await readStatus();
   const ownDevices = Object.values(status.Peer ?? {}).filter(({ Online, UserID }) => Online && UserID === status.Self.UserID);
-  const relayHosts = ownDevices.map(({ DNSName }) => `${DNSName.replace(/\.$/, "")}:${DEFAULT_RELAY_PORT}`);
+  const relayHosts = ownDevices.map(({ DNSName }) => `${DNSName.replace(/\.$/, "")}:${RELAY_PORT}`);
   const areRelays = await Promise.all(relayHosts.map(isRelay));
   return relayHosts.filter((_relayHost, index) => areRelays[index]).map((relayHost) => `ws://${relayHost}`);
 }

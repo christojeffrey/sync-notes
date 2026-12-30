@@ -2,6 +2,12 @@
 
 This page has the rarer cases of Obsidian Collab. The [README](../README.md) has the setup and the common cases.
 
+## Connect without Tailscale
+
+Enter the relay's address, such as `ws://pi.local:8787`, and the secret in the Collab settings. Anyone who has the secret can read and change all notes.
+
+Outside your home network, use a `wss://` address, because the plugin sends the secret as soon as it connects. On a VPS, put Caddy or nginx in front of the relay for TLS.
+
 ## Recover notes
 
 To get deleted notes back, move them out of a `.trash` folder. The device sends them as new files. The headless client's README shows [how to undo a mass delete](../packages/headless/README.md#undo-a-mass-delete).
@@ -17,8 +23,14 @@ When the relay's log says that a doc cannot be loaded, repair the database:
 3. Delete the rows of that doc from the table `doc_updates`.
 4. Start the relay. Each device that still has the note sends it again.
 
+## Share one folder
+
+Collab syncs the whole vault. To sync one folder, enter it under "Shared folder" in the settings before you connect.
+
 ## Conflicts and special files
 
+- When two devices edit one note, Collab merges both edits. When both change one image, Collab keeps both, one as `name (conflict).png`.
+- When one device edits a note and another deletes it, the edited note stays.
 - When a program changes a file at the place where another device types at that moment, your file stays as `name (conflict).md`.
 - When you create a file at the path of another synced file, your file becomes `name (conflict)`, and both stay.
 - When another device empties a note, this device keeps the old text in `.trash`.
@@ -26,7 +38,7 @@ When the relay's log says that a doc cannot be loaded, repair the database:
 - When all files of the shared folder are gone (3 or more), Collab restores them and sends no deletes.
 - When a file never fully arrived on a device, its absence does not count as a delete.
 - When a device cannot write a file, the other files still sync. For example, Android refuses `?` in a name. The status shows how many files failed, and Collab tries them again at the next connection.
-- The 16 MB limit of a note includes its edit history.
+- A note larger than 16 MB, with its edit history, does not sync. Empty folders and folders that start with a dot do not sync either.
 
 ## Receive only
 
@@ -55,7 +67,5 @@ These devices still need the secret:
 Turn Tailscale on before you connect. The plugin does not check that the computer that answers is your relay. On a hostile network without Tailscale, another computer can answer to the relay's name and receive the secret.
 
 The relay refuses websites, so a page that is open on one of your devices cannot read your notes.
-
-On a VPS, put Caddy or nginx in front of the relay for TLS, and use a `wss://` address in the plugin.
 
 Obsidian keeps the secret in its secret storage and not in the vault, so a vault sync tool does not copy it.
