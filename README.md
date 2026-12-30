@@ -27,7 +27,7 @@ With [Tailscale](https://tailscale.com) on the relay's computer, your other devi
 ## Connect your devices
 
 1. Run `bun run build:plugin`.
-2. In each vault, create the folder `.obsidian/plugins/collab/`. Copy `main.js` and `manifest.json` into it from the plugin package. Then enable Collab under Community plugins.
+2. In each vault, create the folder `.obsidian/plugins/collab/`. Copy `main.js` and `manifest.json` into it. Both files are in `packages/plugin`. Then enable Collab under Community plugins.
 3. Open Settings, then Collab, and fill in the relay:
    - On a computer with Tailscale, the plugin finds the relay by itself on port 8787.
    - On a phone with Tailscale, open `http://<name of the relay's computer>:8787` in the browser and tap "Set up in Obsidian".
@@ -61,7 +61,12 @@ bun test
 bun run lint && bun run typecheck
 ```
 
-To try the plugin on one computer, run `bun run build:plugin` and `bun run dev:vaults`. Start the relay with `SYNC_SECRET=dev-secret`. Open the two vaults in the `dev` folder in Obsidian. In each vault, enter `dev-secret` in the Collab settings and click Connect.
+To try the plugin with two vaults on one computer:
+
+1. Run `bun run build:plugin`, then `bun run dev:vaults`.
+2. Start the relay with `SYNC_SECRET=dev-secret bun run server`.
+3. Open `dev/vault-a` and `dev/vault-b` in Obsidian.
+4. In each vault, enter `dev-secret` in the Collab settings and click Connect.
 
 | Package | Contents |
 |---|---|
