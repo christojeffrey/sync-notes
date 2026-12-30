@@ -31,8 +31,19 @@ export class PluginSettingTab {}
 
 export class Setting {}
 
+export const Platform = { isDesktopApp: false, isTablet: false };
+
 export class Plugin {
-  constructor(readonly app: App) {}
+  readonly protocolHandlers = new Map<string, (parameters: Record<string, string>) => void>();
+
+  constructor(
+    readonly app: App,
+    readonly manifest: { id: string },
+  ) {}
+
+  registerObsidianProtocolHandler(action: string, handler: (parameters: Record<string, string>) => void): void {
+    this.protocolHandlers.set(action, handler);
+  }
 
   addSettingTab(): void {}
   addStatusBarItem(): { setText: () => void } {
@@ -64,13 +75,15 @@ export const network: {
   changeResponse: (bytes) => bytes,
 };
 
-export async function requestUrl({ url, method = "GET", headers, body }: FakeRequest): Promise<{ arrayBuffer: ArrayBuffer }> {
+export async function requestUrl(request: string | FakeRequest): Promise<{ arrayBuffer: ArrayBuffer; text: string }> {
+  const { url, method = "GET", headers, body } = typeof request === "string" ? { url: request } : request;
   await network.beforeRequest(method);
   const response = await fetch(url, { method, headers, body });
   if (response.status >= 400) {
     throw new Error(`Request failed, status ${response.status}`);
   }
-  return { arrayBuffer: network.changeResponse(await response.arrayBuffer()) };
+  const arrayBuffer = network.changeResponse(await response.arrayBuffer());
+  return { arrayBuffer, text: new TextDecoder().decode(arrayBuffer) };
 }
 
 type FileContent = string | ArrayBuffer;

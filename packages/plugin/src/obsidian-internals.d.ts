@@ -5,6 +5,10 @@ declare module "obsidian" {
   interface App {
     /** Unique id of the open vault. */
     appId: string;
+    setting: {
+      open(): void;
+      openTabById(pluginId: string): void;
+    };
   }
   interface Editor {
     cm: EditorView;

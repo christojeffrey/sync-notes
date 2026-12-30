@@ -1,5 +1,6 @@
-import { type App, PluginSettingTab, Setting } from "obsidian";
+import { type App, Platform, PluginSettingTab, Setting, type TextComponent } from "obsidian";
 import type CollabPlugin from "./main";
+import { findRelayUrls } from "./relay-finder";
 
 export type CollabSettings = {
   serverUrls: string[];
@@ -11,7 +12,7 @@ export type CollabSettings = {
 };
 
 export const DEFAULT_SETTINGS: CollabSettings = {
-  serverUrls: ["ws://localhost:8787"],
+  serverUrls: [],
   deviceName: "",
   folderPath: "",
   hasJoined: false,
@@ -36,16 +37,11 @@ export class CollabSettingTab extends PluginSettingTab {
     const statusSetting = new Setting(containerEl).setName("Status").setDesc(this.plugin.statusText);
     this.plugin.onStatusTextChange = () => statusSetting.setDesc(this.plugin.statusText);
 
-    new Setting(containerEl)
-      .setName("Server URLs")
-      .setDesc("The WebSocket addresses of your sync server, separated by commas. After a lost or failed connection, the plugin tries the next address.")
-      .addText((text) =>
-        text.setValue(settings.serverUrls.join(", ")).onChange((value) => (settings.serverUrls = parseServerUrls(value))),
-      );
+    this.showRelaySetting(containerEl);
 
     new Setting(containerEl)
       .setName("Secret")
-      .setDesc("The SYNC_SECRET of the server. Obsidian keeps it in its secret storage, not in the vault.")
+      .setDesc("Leave it empty when you use Tailscale. Otherwise enter the SYNC_SECRET of the relay.")
       .addText((text) => {
         text.inputEl.type = "password";
         text
@@ -74,6 +70,52 @@ export class CollabSettingTab extends PluginSettingTab {
       .setName("Connect")
       .setDesc("Saves these settings and starts the sync again.")
       .addButton((button) => button.setButtonText("Connect").setCta().onClick(() => this.plugin.saveSettingsAndRestartSync()));
+  }
+
+  private showRelaySetting(containerEl: HTMLElement): void {
+    const { settings } = this.plugin;
+    const relaySetting = new Setting(containerEl).setName("Relay address").setDesc("The address of your relay, or several, separated by commas.");
+    relaySetting.addText((text) => {
+      text.setValue(settings.serverUrls.join(", ")).onChange((value) => (settings.serverUrls = parseServerUrls(value)));
+      if (Platform.isDesktopApp) {
+        relaySetting.addButton((button) => button.setButtonText("Find").onClick(() => this.findRelay(relaySetting, text)));
+      }
+      if (settings.serverUrls.length > 0) {
+        return;
+      }
+      if (Platform.isDesktopApp) {
+        void this.findRelay(relaySetting, text);
+      } else {
+        relaySetting.setDesc("With Tailscale on, open the setup page of your relay in this device's browser. It fills in the address.");
+      }
+    });
+  }
+
+  private async findRelay(relaySetting: Setting, addressText: TextComponent): Promise<void> {
+    const { settings } = this.plugin;
+    const serverUrlsBefore = settings.serverUrls;
+    relaySetting.setDesc("Looking for your relay on Tailscale…");
+    const relayUrls = await findRelayUrls().catch(() => null);
+    if (relayUrls === null) {
+      relaySetting.setDesc("Tailscale does not run on this computer. Turn it on and click Find, or enter the address.");
+      return;
+    }
+    const [relayUrl] = relayUrls;
+    if (relayUrl === undefined) {
+      relaySetting.setDesc("No relay found on your Tailscale devices. Check that it runs and click Find, or enter the address.");
+      return;
+    }
+    const relayNames = relayUrls.map((foundUrl) => new URL(foundUrl).hostname).join(", ");
+    if (relayUrls.length > 1) {
+      relaySetting.setDesc(`Found relays on ${relayNames}. Enter the address of one, such as ${relayUrl}.`);
+      return;
+    }
+    relaySetting.setDesc(`Found your relay on ${relayNames}. Click Connect to start.`);
+    const isAddressTyped = settings.serverUrls !== serverUrlsBefore;
+    if (!isAddressTyped) {
+      settings.serverUrls = [relayUrl];
+      addressText.setValue(relayUrl);
+    }
   }
 
   hide(): void {

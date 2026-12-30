@@ -48,7 +48,7 @@ type Relay = {
 };
 
 function startRelay(database = new Database(":memory:")): Relay {
-  const server = startSyncServer({ port: 0, secret: SECRET, database, blobFolderPath: makeFolder() });
+  const server = startSyncServer({ port: 0, secret: SECRET, database, blobFolderPath: makeFolder(), isTrustedDevice: async () => false });
   cleanups.push(() => server.stop(true));
   const readDoc = (docName: string) => {
     const doc = new Y.Doc();

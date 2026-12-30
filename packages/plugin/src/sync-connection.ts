@@ -23,6 +23,8 @@ export type ConnectionStatus =
   | { kind: "connected"; serverUrl: string }
   | { kind: "offline" }
   | { kind: "wrongSecret" }
+  /** The relay does not know this device through Tailscale, and the device has no secret. */
+  | { kind: "notAllowed" }
   | { kind: "stopped" };
 
 export type SyncConnectionEvents = {
@@ -65,7 +67,6 @@ export class SyncConnection {
     this.connectTimer = window.setTimeout(() => socket.close(), CONNECT_TIMEOUT_MILLIS);
     socket.onopen = () => {
       this.clearConnectTimer();
-      this.reconnectDelayMillis = FIRST_RECONNECT_DELAY_MILLIS;
       socket.send(this.secret);
       for (const [docName, doc] of this.docs) {
         socket.send(encodeSyncStep1Frame(docName, doc));
@@ -77,6 +78,7 @@ export class SyncConnection {
     socket.onmessage = (event: MessageEvent<ArrayBuffer>) => {
       if (!hasReceivedFrame) {
         hasReceivedFrame = true;
+        this.reconnectDelayMillis = FIRST_RECONNECT_DELAY_MILLIS;
         this.events.onStatusChange({ kind: "connected", serverUrl });
       }
       this.readFrame(new Uint8Array(event.data));
@@ -87,11 +89,13 @@ export class SyncConnection {
       if (this.isStopped) {
         return;
       }
-      if (event.code === WRONG_SECRET_CLOSE_CODE) {
+      const isRefused = event.code === WRONG_SECRET_CLOSE_CODE;
+      if (isRefused && this.secret !== "") {
         this.events.onStatusChange({ kind: "wrongSecret" });
         return;
       }
-      this.events.onStatusChange({ kind: "offline" });
+      // Without a secret the refusal can end by itself, for example when Tailscale starts on the relay.
+      this.events.onStatusChange({ kind: isRefused ? "notAllowed" : "offline" });
       this.serverUrlIndex = (this.serverUrlIndex + 1) % this.serverUrls.length;
       this.scheduleReconnect();
     };
