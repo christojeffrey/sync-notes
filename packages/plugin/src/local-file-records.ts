@@ -16,6 +16,8 @@ type FileRecord = {
   file: LocalFile | null;
   /** What the file becomes when the current write is complete. After a crash it marks a file that may be cut off. */
   unfinishedWrite: LocalFile | null;
+  /** True while the note doc has an edit of this device that the relay may not have, so a delete of another device must not win. */
+  hasUnsentEdit: boolean;
 };
 
 /** Remembers in IndexedDB which files this device had, so that after a restart it can tell a local change from a remote one. */
@@ -60,6 +62,10 @@ export class LocalFileRecords {
     return this.records.get(fileId)?.file ?? undefined;
   }
 
+  hasUnsentEdit(fileId: string): boolean {
+    return this.records.get(fileId)?.hasUnsentEdit ?? false;
+  }
+
   findFileId(path: string): string | undefined {
     for (const [fileId, { file }] of this.records) {
       if (file?.path === path) {
@@ -90,7 +96,7 @@ export class LocalFileRecords {
   }
 
   async startWrite(fileId: string, unfinishedWrite: LocalFile): Promise<void> {
-    await this.saveRecord(fileId, { file: this.getFile(fileId) ?? null, unfinishedWrite });
+    await this.saveRecord(fileId, { file: this.getFile(fileId) ?? null, unfinishedWrite, hasUnsentEdit: this.hasUnsentEdit(fileId) });
   }
 
   async cancelWrite(fileId: string): Promise<void> {
@@ -99,12 +105,16 @@ export class LocalFileRecords {
       await this.removeFile(fileId);
       return;
     }
-    await this.saveFile(fileId, file);
+    await this.saveRecord(fileId, { file, unfinishedWrite: null, hasUnsentEdit: this.hasUnsentEdit(fileId) });
   }
 
   /** Also ends the write that startWrite announced. */
   async saveFile(fileId: string, file: LocalFile): Promise<void> {
-    await this.saveRecord(fileId, { file, unfinishedWrite: null });
+    await this.saveRecord(fileId, { file, unfinishedWrite: null, hasUnsentEdit: false });
+  }
+
+  async saveUnsentEdit(fileId: string, file: LocalFile): Promise<void> {
+    await this.saveRecord(fileId, { file, unfinishedWrite: null, hasUnsentEdit: true });
   }
 
   async removeFile(fileId: string): Promise<void> {

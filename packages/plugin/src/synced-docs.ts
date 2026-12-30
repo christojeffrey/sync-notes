@@ -8,6 +8,7 @@ import {
   getFilePaths,
   getNoteText,
   isNotePath,
+  refuseTooLargeNote,
 } from "@obsidian-collab/protocol";
 import { isSyncablePath } from "./local-folder";
 import type { SyncConnection } from "./sync-connection";
@@ -35,6 +36,7 @@ export class SyncedDocs {
   private readonly noteDocs = new Map<string, NoteDoc>();
   /** The notes whose state the relay has not sent since this device connected. */
   private readonly unsyncedNoteIds = new Set<string>();
+  private isFolderDocReceived = false;
 
   constructor(private readonly options: SyncedDocsOptions) {
     this.folderPersistence = new IndexeddbPersistence(options.toLocalDatabaseName(FOLDER_DOC_NAME), this.folderDoc);
@@ -90,8 +92,19 @@ export class SyncedDocs {
     return this.unsyncedNoteIds.size;
   }
 
-  /** Called at each connect, because the relay then sends every note again. */
-  expectRelayStates(): void {
+  /** True while this device is connected and knows which files the other devices added, moved and deleted. */
+  get isFolderReceived(): boolean {
+    return this.isFolderDocReceived;
+  }
+
+  /** True while this device is connected and has the edits of the other devices. */
+  isNoteReceived(fileId: string): boolean {
+    return this.noteDocs.has(fileId) && !this.unsyncedNoteIds.has(fileId);
+  }
+
+  /** Called when the connection is lost, because other devices can change every doc until the relay sends it again. */
+  forgetRelayStates(): void {
+    this.isFolderDocReceived = false;
     for (const fileId of this.noteDocs.keys()) {
       this.unsyncedNoteIds.add(fileId);
     }
@@ -125,9 +138,13 @@ export class SyncedDocs {
     noteDoc.doc.destroy();
   }
 
-  markRelayStateReceived(fileId: string): void {
-    this.unsyncedNoteIds.delete(fileId);
-    const noteDoc = this.noteDocs.get(fileId);
+  markRelayStateReceived(docName: string): void {
+    if (docName === FOLDER_DOC_NAME) {
+      this.isFolderDocReceived = true;
+      return;
+    }
+    this.unsyncedNoteIds.delete(docName);
+    const noteDoc = this.noteDocs.get(docName);
     if (noteDoc !== undefined) {
       noteDoc.hasRelayState = true;
     }
@@ -149,9 +166,21 @@ export class SyncedDocs {
 
   /** Resolves when IndexedDB has the text. A record of the file that was saved earlier could make the change look sent after a crash. */
   async changeText(fileId: string, text: string): Promise<void> {
+    this.refuseTooLargeText(fileId, text);
     const { doc, persistence } = this.loadNoteDoc(fileId);
     applyTextDiff(doc, text, null);
     await waitUntilStored(persistence);
+  }
+
+  /** Tries the change on a copy, because an update that is in the doc cannot be taken back. */
+  private refuseTooLargeText(fileId: string, text: string): void {
+    const triedDoc = new Y.Doc();
+    const noteDoc = this.noteDocs.get(fileId);
+    if (noteDoc !== undefined) {
+      Y.applyUpdate(triedDoc, Y.encodeStateAsUpdate(noteDoc.doc));
+    }
+    applyTextDiff(triedDoc, text, null);
+    refuseTooLargeNote(Y.encodeStateAsUpdate(triedDoc));
   }
 
   async changeFolder(change: (folderDoc: Y.Doc) => void): Promise<void> {

@@ -2,6 +2,7 @@ import { StateField } from "@codemirror/state";
 import type { App } from "obsidian";
 
 export class TFile {
+  readonly stat = { size: 0 };
   constructor(public path: string) {}
 }
 
@@ -133,6 +134,7 @@ export class FakeVault {
     if (!this.files.has(path)) {
       this.files.set(path, new TFile(path));
     }
+    this.files.get(path)!.stat.size = typeof content === "string" ? content.length : content.byteLength;
     const pathParts = path.split("/");
     pathParts.slice(1).forEach((_part, index) => this.folderPaths.add(pathParts.slice(0, index + 1).join("/")));
   }
@@ -158,6 +160,10 @@ export class FakeVault {
 
   getFiles(): TFile[] {
     return [...this.files.values()];
+  }
+
+  getFolderByPath(path: string): TFolder | null {
+    return this.folderPaths.has(path) ? new TFolder(path) : null;
   }
 
   getFileByPath(path: string): TFile | null {

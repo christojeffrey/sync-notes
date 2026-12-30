@@ -144,11 +144,12 @@ export class LocalFileWriter {
       return;
     }
     const localContent = await this.localFolder.readContent(file.path);
-    if (localContent === file.content) {
+    const isLocalEditUnsent = localContent !== file.content || this.localFileRecords.hasUnsentEdit(fileId);
+    if (localContent !== null && !isLocalEditUnsent) {
       await this.localFolder.trashFile(file.path);
     }
     await this.localFileRecords.removeFile(fileId);
-    if (localContent !== null && localContent !== file.content) {
+    if (localContent !== null && isLocalEditUnsent) {
       await this.localChangeSender?.sendFile(file.path);
     }
   }
@@ -162,15 +163,9 @@ export class LocalFileWriter {
       await this.createAttachment(fileId, hash, bytes);
       return;
     }
-    const localHash = await this.localFolder.readContent(file.path);
-    if (localHash === null) {
-      return;
-    }
-    if (localHash !== file.content) {
-      await this.localChangeSender?.sendFile(file.path);
-      return;
-    }
-    await this.write(fileId, { path: file.path, content: hash }, () => this.localFolder.replaceAttachment(file.path, bytes));
+    await this.write(fileId, { path: file.path, content: hash }, () =>
+      this.localFolder.replaceAttachment(file.path, file.content, bytes),
+    );
   }
 
   private async createAttachment(fileId: string, hash: string, bytes: ArrayBuffer): Promise<void> {
@@ -191,7 +186,7 @@ export class LocalFileWriter {
       await changeVault();
     } catch (error) {
       if (error instanceof LocalFileChangedError) {
-        // The vault event of that change sends it.
+        // The vault event of that change, or the start of the sync, sends it.
         await this.localFileRecords.cancelWrite(fileId);
         return;
       }

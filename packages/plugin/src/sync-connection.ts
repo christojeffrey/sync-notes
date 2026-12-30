@@ -2,6 +2,7 @@ import type { Awareness } from "y-protocols/awareness";
 import { applyAwarenessUpdate } from "y-protocols/awareness";
 import type * as Y from "yjs";
 import {
+  MAX_FRAME_BYTES,
   SYNC_SUBPROTOCOL,
   WRONG_SECRET_CLOSE_CODE,
   applySyncFrame,
@@ -184,9 +185,15 @@ export class SyncConnection {
   }
 
   private send(frame: Uint8Array): void {
-    if (this.socket?.readyState === WebSocket.OPEN) {
-      this.socket.send(frame);
+    if (this.socket?.readyState !== WebSocket.OPEN) {
+      return;
     }
+    if (frame.length > MAX_FRAME_BYTES) {
+      // The relay would close the connection, and each reconnect would send the same frame again.
+      console.error("Collab: a note is larger than the 16 MB that the relay accepts, so its last changes do not sync");
+      return;
+    }
+    this.socket.send(frame);
   }
 
   private clearConnectTimer(): void {

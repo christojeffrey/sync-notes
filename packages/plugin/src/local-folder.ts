@@ -21,8 +21,17 @@ export class LocalFolder {
       .filter((path) => path !== null);
   }
 
+  /** False when the shared folder itself was moved, renamed or removed. */
+  get exists(): boolean {
+    return this.vaultPathPrefix === "" || this.app.vault.getFolderByPath(this.vaultPathPrefix.slice(0, -1)) !== null;
+  }
+
   hasFile(path: string): boolean {
     return this.findFile(path) !== null;
+  }
+
+  isEmptyFile(path: string): boolean {
+    return this.findFile(path)?.stat.size === 0;
   }
 
   /** Returns the text of a note, the hash of an attachment, or null when no file has this path. */
@@ -42,11 +51,13 @@ export class LocalFolder {
 
   async createNote(path: string, text: string): Promise<void> {
     await this.createParentFolders(path);
+    this.refuseTakenPath(path);
     await this.app.vault.create(this.toVaultPath(path), text);
   }
 
   async createAttachment(path: string, bytes: ArrayBuffer): Promise<void> {
     await this.createParentFolders(path);
+    this.refuseTakenPath(path);
     await this.app.vault.createBinary(this.toVaultPath(path), bytes);
   }
 
@@ -59,7 +70,10 @@ export class LocalFolder {
     });
   }
 
-  async replaceAttachment(path: string, bytes: ArrayBuffer): Promise<void> {
+  async replaceAttachment(path: string, oldHash: string, bytes: ArrayBuffer): Promise<void> {
+    if ((await this.readContent(path)) !== oldHash) {
+      throw new LocalFileChangedError(path);
+    }
     await this.app.vault.modifyBinary(this.getFile(path), bytes);
   }
 
@@ -113,6 +127,13 @@ export class LocalFolder {
       throw new LocalFileChangedError(path);
     }
     return file;
+  }
+
+  /** A person can create the file while its folder is made. */
+  private refuseTakenPath(path: string): void {
+    if (this.hasFile(path)) {
+      throw new LocalFileChangedError(path);
+    }
   }
 
   private async createParentFolders(path: string): Promise<void> {

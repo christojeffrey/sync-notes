@@ -230,3 +230,19 @@ test("a path of a faulty client that leads out of the shared folder is not writt
   await waitForDevice(phone, { "Plan.md": "Plan" });
   expect(readDevice(laptop)).toEqual({ "Plan.md": "Plan" });
 });
+
+test("a file that a person creates while a note of another device is written at its path is kept", async () => {
+  const laptop = await shareFiles({ "Keep.md": "Keep" });
+  const phone = await joinDevice();
+  const { createFolder } = phone.vault;
+  phone.vault.createFolder = async (path) => {
+    await createFolder.call(phone.vault, path);
+    if (phone.vault.getFileByPath("New/Plan.md") === null) {
+      await phone.vault.create("New/Plan.md", "mine");
+    }
+  };
+
+  await laptop.vault.create("New/Plan.md", "theirs");
+
+  await waitForAll([laptop, phone], { "Keep.md": "Keep", "New/Plan.md": "theirs", "New/Plan (conflict).md": "mine" });
+});

@@ -17,7 +17,11 @@ Each device keeps a full copy of the folder in IndexedDB, so you can edit offlin
 - **Two edits of one note** merge. When a program changes the file at the place where another device types at that moment, your file stays as `name (conflict).md`.
 - **A new local file at the path of another synced file** becomes `name (conflict)`, and both stay.
 - **A note that another device emptied** keeps its old text in `.trash` on this device.
-- **Files that disappeared while Obsidian was closed** are deleted on the other devices, unless another device changed them. When more than 20 files, or all notes of a folder with 3 or more notes, are missing, Collab restores them and deletes nothing.
+- **A file that you delete**, in Obsidian or in another program, is deleted on every device, also when Obsidian was closed. The other devices keep it in `.trash`. A file that never fully arrived on a device does not count as deleted.
+- **When the whole shared folder is gone**, or all of its files (3 or more), Collab sends no deletes and restores the files.
+- **An edit wins over a delete**, also when one of the two was made offline.
+- **When 2 or more files became empty while Obsidian was closed**, Collab restores their content, because a power loss is more likely than a person. One empty note counts as an edit.
+- **A note larger than 16 MB**, with its edit history, does not sync. The other notes do.
 - **A file that cannot be written**, for example because Android refuses `?` in a name, does not stop the others. The status shows how many files failed, and Collab tries them again at the next connection.
 
 ## Start the server

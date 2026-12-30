@@ -76,7 +76,7 @@ test("a kill while a lost folder is restored deletes none of the notes that were
   await restartKilledApp(phone);
 
   await waitForAll([laptop, phone], notes);
-  expect(Notice.messages).toEqual([expect.stringContaining(`${NOTE_COUNT} files were missing`)]);
+  expect(Notice.messages).toEqual([expect.stringContaining(`all ${NOTE_COUNT} shared files were missing`)]);
 });
 
 test("a kill while a device joins again with another folder deletes none of the notes that did not arrive yet", async () => {
