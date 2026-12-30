@@ -231,6 +231,18 @@ test("a path of a faulty client that leads out of the shared folder is not writt
   expect(readDevice(laptop)).toEqual({ "Plan.md": "Plan" });
 });
 
+test("folders that another device renamed or deleted do not stay behind empty", async () => {
+  const laptop = await shareFiles({ "old/deep/Plan.md": "Plan", "gone/Note.md": "Note", "kept/One.md": "1", "kept/Two.md": "2" });
+  const phone = await joinDevice();
+
+  await moveFile(laptop, "old/deep/Plan.md", "new/Plan.md");
+  await removeFile(laptop, "gone/Note.md");
+  await removeFile(laptop, "kept/One.md");
+
+  await waitForDevice(phone, { "new/Plan.md": "Plan", "kept/Two.md": "2" });
+  expect(phone.vault.listFolders()).toEqual(["kept", "new"]);
+});
+
 test("a file that a person creates while a note of another device is written at its path is kept", async () => {
   const laptop = await shareFiles({ "Keep.md": "Keep" });
   const phone = await joinDevice();

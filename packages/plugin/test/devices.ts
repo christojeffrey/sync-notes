@@ -33,6 +33,7 @@ let server: ReturnType<typeof startSyncServer>;
 let blobFolderPath: string;
 let runningSyncs: FolderSyncType[];
 const otherServers: (typeof server)[] = [];
+let vaults: FakeVault[];
 
 /** Every test file calls this, because Bun runs the hooks of a module only for the first file that imports it. */
 export function useTestRelay(): void {
@@ -41,6 +42,7 @@ export function useTestRelay(): void {
     blobFolderPath = mkdtempSync(join(tmpdir(), "collab-plugin-"));
     server = startSyncServer({ port: 0, password: PASSWORD, database, blobFolderPath });
     runningSyncs = [];
+    vaults = [];
     Notice.messages.length = 0;
     network.beforeRequest = async () => {};
     network.changeResponse = (bytes) => bytes;
@@ -51,6 +53,7 @@ export function useTestRelay(): void {
     // Bun never finishes this stop after the relay refused a device.
     void server.stop(true);
     otherServers.splice(0).forEach((otherServer) => void otherServer.stop(true));
+    expect(vaults.flatMap((vault) => vault.listUselessFolders())).toEqual([]);
   });
 }
 
@@ -89,6 +92,7 @@ export type Device = {
 /** A path that ends with .md becomes a note, and every other path becomes an attachment with the bytes of the text. */
 export function makeDevice(files: Files = {}, settings: Partial<SyncNotesSettings> = {}): Device {
   const vault = new FakeVault(crypto.randomUUID());
+  vaults.push(vault);
   Object.entries(files).forEach(([path, text]) => vault.putFile(path, toFileContent(path, text)));
   const defaultSettings = { serverUrls: [`ws://localhost:${server.port}`], deviceName: "Test", folderPath: "", vaultName: VAULT_NAME, serverKey: null, isReceiveOnly: false };
   return { vault, settings: { ...defaultSettings, ...settings }, password: PASSWORD, folderSync: null, statuses: [] };

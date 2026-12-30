@@ -1,4 +1,4 @@
-import { type Dirent, type Stats, lstatSync, readdirSync, renameSync } from "node:fs";
+import { type Dirent, type Stats, lstatSync, readdirSync, renameSync, rmdirSync } from "node:fs";
 import { mkdir, open, readFile, rm } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 
@@ -110,6 +110,7 @@ export class LocalFolder {
     // Otherwise a power loss can bring the old path back, which looks like a rename by a person.
     await flushFolder(dirname(toDiskPath));
     await flushFolder(dirname(fromDiskPath));
+    this.removeEmptiedFolders(fromPath);
   }
 
   async trashFile(relativePath: string): Promise<void> {
@@ -126,6 +127,19 @@ export class LocalFolder {
     const conflictPath = this.findFreePath(relativePath, "conflict");
     await this.moveFile(relativePath, conflictPath);
     return conflictPath;
+  }
+
+  /** Only files sync, so a folder that another device moved or deleted would stay here empty. */
+  private removeEmptiedFolders(removedPath: string): void {
+    const folderNames = removedPath.split("/").slice(0, -1);
+    for (; folderNames.length > 0; folderNames.pop()) {
+      try {
+        // Refuses a folder that still holds anything, also a hidden file.
+        rmdirSync(this.toDiskPath(folderNames.join("/")));
+      } catch {
+        return;
+      }
+    }
   }
 
   private addFilesIn(relativeFolderPath: string, fileStamps: Map<string, FileStamp>): void {

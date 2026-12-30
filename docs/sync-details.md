@@ -41,6 +41,7 @@ Sync Notes syncs the whole vault. To sync one folder, enter it under "Folder to 
 - When a file never fully arrived on a device, its absence does not count as a delete.
 - When a device cannot write a file, the other files still sync. For example, Android refuses `?` in a name. The status shows how many files failed, and Sync Notes tries them again at the next connection.
 - A note larger than 16 MB, with its edit history, does not sync. Empty folders and folders that start with a dot do not sync either.
+- When another device empties a folder, the empty folder goes away on this device too. The plugin moves it to `.trash`.
 
 ## Download only
 
