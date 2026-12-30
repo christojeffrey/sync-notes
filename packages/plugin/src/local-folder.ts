@@ -30,6 +30,16 @@ export class LocalFolder {
     return this.findFile(path) !== null;
   }
 
+  /** Asks the disk, because Obsidian notices later when another program moves a folder. */
+  async hasAnyFileOnDisk(paths: Iterable<string>): Promise<boolean> {
+    for (const path of paths) {
+      if (await this.app.vault.adapter.exists(this.toVaultPath(path))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   isEmptyFile(path: string): boolean {
     return this.findFile(path)?.stat.size === 0;
   }

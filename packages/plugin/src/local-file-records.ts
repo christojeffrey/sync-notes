@@ -95,8 +95,15 @@ export class LocalFileRecords {
     return unfinishedWrites;
   }
 
-  async startWrite(fileId: string, unfinishedWrite: LocalFile): Promise<void> {
-    await this.saveRecord(fileId, { file: this.getFile(fileId) ?? null, unfinishedWrite, hasUnsentEdit: this.hasUnsentEdit(fileId) });
+  async startWrite(fileId: string, unfinishedWrite: LocalFile, hasUnsentEdit: boolean): Promise<void> {
+    await this.saveRecord(fileId, { file: this.getFile(fileId) ?? null, unfinishedWrite, hasUnsentEdit });
+  }
+
+  async finishWrite(fileId: string): Promise<void> {
+    const unfinishedWrite = this.records.get(fileId)?.unfinishedWrite ?? null;
+    if (unfinishedWrite !== null) {
+      await this.saveRecord(fileId, { file: unfinishedWrite, unfinishedWrite: null, hasUnsentEdit: this.hasUnsentEdit(fileId) });
+    }
   }
 
   async cancelWrite(fileId: string): Promise<void> {
@@ -108,7 +115,6 @@ export class LocalFileRecords {
     await this.saveRecord(fileId, { file, unfinishedWrite: null, hasUnsentEdit: this.hasUnsentEdit(fileId) });
   }
 
-  /** Also ends the write that startWrite announced. */
   async saveFile(fileId: string, file: LocalFile): Promise<void> {
     await this.saveRecord(fileId, { file, unfinishedWrite: null, hasUnsentEdit: false });
   }

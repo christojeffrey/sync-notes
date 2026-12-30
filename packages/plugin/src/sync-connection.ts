@@ -16,6 +16,8 @@ const FIRST_RECONNECT_DELAY_MILLIS = 1000;
 const LONGEST_RECONNECT_DELAY_MILLIS = 30000;
 // An unreachable address, such as a Tailscale IP while Tailscale is off, can take over a minute to fail by itself.
 const CONNECT_TIMEOUT_MILLIS = 5000;
+// After a phone wakes up, a dead connection can look open for minutes.
+const ANSWER_TIMEOUT_MILLIS = 10000;
 
 type AwarenessChange = { added: number[]; updated: number[]; removed: number[] };
 
@@ -42,6 +44,7 @@ export class SyncConnection {
   private reconnectDelayMillis = FIRST_RECONNECT_DELAY_MILLIS;
   private reconnectTimer: number | null = null;
   private connectTimer: number | null = null;
+  private answerTimer: number | null = null;
   private serverUrlIndex = 0;
   private isStopped = false;
   private readonly docs = new Map<string, Y.Doc>();
@@ -77,6 +80,7 @@ export class SyncConnection {
       }
     };
     socket.onmessage = (event: MessageEvent<ArrayBuffer>) => {
+      this.clearAnswerTimer();
       if (!hasReceivedFrame) {
         hasReceivedFrame = true;
         this.reconnectDelayMillis = FIRST_RECONNECT_DELAY_MILLIS;
@@ -86,6 +90,7 @@ export class SyncConnection {
     };
     socket.onclose = (event) => {
       this.clearConnectTimer();
+      this.clearAnswerTimer();
       this.socket = null;
       if (this.isStopped) {
         return;
@@ -109,6 +114,7 @@ export class SyncConnection {
       window.clearTimeout(this.reconnectTimer);
     }
     this.clearConnectTimer();
+    this.clearAnswerTimer();
     this.socket?.close();
     for (const docName of [...this.docs.keys()]) {
       this.removeDoc(docName);
@@ -133,6 +139,20 @@ export class SyncConnection {
     this.docs.get(docName)?.off("update", this.docListeners.get(docName)!);
     this.docs.delete(docName);
     this.docListeners.delete(docName);
+  }
+
+  /**
+   * Asks the relay for the doc again, and onDocSynced follows. The relay reads frames in order, so the answer proves
+   * that it has every earlier update of this device, and that this device has every earlier update of the relay.
+   */
+  requestDoc(docName: string): void {
+    const doc = this.docs.get(docName);
+    const { socket } = this;
+    if (doc === undefined || socket?.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    this.send(encodeSyncStep1Frame(docName, doc));
+    this.answerTimer ??= window.setTimeout(() => socket.close(), ANSWER_TIMEOUT_MILLIS);
   }
 
   addAwareness(docName: string, awareness: Awareness): void {
@@ -194,6 +214,13 @@ export class SyncConnection {
       return;
     }
     this.socket.send(frame);
+  }
+
+  private clearAnswerTimer(): void {
+    if (this.answerTimer !== null) {
+      window.clearTimeout(this.answerTimer);
+      this.answerTimer = null;
+    }
   }
 
   private clearConnectTimer(): void {

@@ -1,6 +1,7 @@
 import * as Y from "yjs";
 import { type DiskChange, findFreeConflictPath, getAttachmentHashes, isNotePath, planDiskChanges, renameFile } from "@obsidian-collab/protocol";
 import { type BlobClient, hashBytes } from "./blob-client";
+import { areSyncedFilesGone } from "./lost-folder";
 import { type FileStamp, type LocalFolder, isSameStamp } from "./local-folder";
 import { encodeNoteText, loadNoteState } from "./note-text";
 import type { ProblemLog } from "./problem-log";
@@ -115,7 +116,7 @@ export class RemoteChangeApplier {
   }
 
   private async createLocalFile(fileId: string, path: string): Promise<void> {
-    const { relayDocs, localFolder, syncedFileStore, log } = this.options;
+    const { relayDocs, localFolder, syncedFileStore, problemLog, isDownloadOnly, log } = this.options;
     // The note arrived during this pass, so a later pass has its text.
     if (isNotePath(path) && !relayDocs.isNoteReceived(fileId)) {
       return;
@@ -130,6 +131,11 @@ export class RemoteChangeApplier {
       return;
     }
     if (!(await this.freePath(fileId, path))) {
+      return;
+    }
+    // A new file in a folder that was just moved away would look like proof that a person deleted all the others.
+    if (!isDownloadOnly && areSyncedFilesGone(localFolder, syncedFileStore)) {
+      problemLog.logProblem(`Waiting with ${path}: all synced files are gone, and the next scan restores them`);
       return;
     }
     await this.writeSyncedFile({ fileId, path, hash, noteState }, bytes, null);

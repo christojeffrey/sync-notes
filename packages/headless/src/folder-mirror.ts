@@ -1,6 +1,7 @@
 import { renamePathCollisions } from "@obsidian-collab/protocol";
 import type { BlobClient } from "./blob-client";
 import { LocalChangeSender } from "./local-change-sender";
+import { areSyncedFilesGone } from "./lost-folder";
 import { type LocalFolder, isSameStamp, isSyncablePath } from "./local-folder";
 import { ProblemLog } from "./problem-log";
 import { RelayDocs } from "./relay-docs";
@@ -80,7 +81,7 @@ export class FolderMirror {
     relayDocs.updateNoteDocs();
     relayDocs.logUnansweredNotes();
     if (!this.options.isDownloadOnly) {
-      if (isDiskScanned) {
+      if (isDiskScanned || areSyncedFilesGone(this.options.localFolder, this.options.syncedFileStore)) {
         await localChangeSender.sendLocalChanges();
       }
       await localChangeSender.sendMissingBlobs();

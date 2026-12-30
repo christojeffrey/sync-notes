@@ -50,6 +50,15 @@ export class LocalFolder {
     return stats === null ? null : toFileStamp(stats);
   }
 
+  hasAnyFile(relativePaths: Iterable<string>): boolean {
+    for (const relativePath of relativePaths) {
+      if (this.readStamp(relativePath) !== null) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   async readBytes(relativePath: string): Promise<Uint8Array<ArrayBuffer>> {
     this.refuseBlockedPath(relativePath);
     return new Uint8Array(await readFile(this.toDiskPath(relativePath)));
@@ -60,6 +69,7 @@ export class LocalFolder {
    * `beforeReplace` runs right before the temp file takes the path, and gets the stamp that the file will have there. When it throws, the path keeps its file.
    */
   async writeBytes(relativePath: string, bytes: Uint8Array, beforeReplace: (stamp: FileStamp) => void): Promise<FileStamp> {
+    this.refuseMissingFolder();
     this.refuseBlockedPath(relativePath);
     const diskPath = this.toDiskPath(relativePath);
     const parentDiskPath = dirname(diskPath);
@@ -90,6 +100,7 @@ export class LocalFolder {
   }
 
   async moveFile(fromPath: string, toPath: string): Promise<void> {
+    this.refuseMissingFolder();
     this.refuseBlockedPath(fromPath);
     this.refuseBlockedPath(toPath);
     const fromDiskPath = this.toDiskPath(fromPath);
@@ -155,6 +166,13 @@ export class LocalFolder {
       freePath = join(dirname(relativePath), `${name} (${suffix})${extension}`);
     }
     return freePath;
+  }
+
+  /** Without this check, a write makes the shared folder again and hides that it was moved or unmounted. */
+  private refuseMissingFolder(): void {
+    if (this.readStats("") === null) {
+      throw new Error("the shared folder is missing");
+    }
   }
 
   private refuseBlockedPath(relativePath: string): void {

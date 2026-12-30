@@ -45,7 +45,7 @@ export class LocalChangeSender {
   private readonly waitingUploadPaths = new Set<string>();
   /** The notes that changed on disk and wait for the relay's version. */
   private readonly waitingNotePaths = new Set<string>();
-  /** What the synced file held when a person deleted the local one, by file id. */
+  /** What the synced file held when the local file was deleted, by file id. It shows an edit of another device that arrived since. */
   private readonly contentsAtDelete = new Map<string, string | undefined>();
   /** The notes that were deleted without a connection and wait for the relay's version. */
   private readonly waitingDeleteIds = new Set<string>();
@@ -114,7 +114,6 @@ export class LocalChangeSender {
     await this.sendFile(newPath);
   }
 
-  /** Lets sendDeletes notice an edit of another device that arrives between the delete and its sending. */
   rememberDelete(path: string): void {
     const fileId = this.localFileRecords.findFileId(path);
     if (fileId !== undefined) {
@@ -122,28 +121,9 @@ export class LocalChangeSender {
     }
   }
 
-  /** Sends the deletes that a person made just now, while this device is connected. */
+  /** Runs after the relay sent the folder doc. A note whose text it has not sent yet waits. */
   async sendDeletes(): Promise<void> {
-    // The next connection finds these deletes again and compares them with the relay's version.
-    if (!this.syncedDocs.isFolderReceived) {
-      return;
-    }
-    for (const fileId of await this.findDeletedFiles()) {
-      const isEditedSince = this.contentsAtDelete.has(fileId) && this.contentsAtDelete.get(fileId) !== this.syncedDocs.getContent(fileId);
-      if (isEditedSince) {
-        // Without a record, the file comes back with the edit.
-        await this.localFileRecords.removeFile(fileId);
-      } else {
-        await this.sendDelete(fileId);
-      }
-    }
-    this.contentsAtDelete.clear();
-  }
-
-  /** Sends the deletes that were made without a connection, except those of files that another device changed. */
-  async sendOfflineDeletes(): Promise<void> {
     this.waitingDeleteIds.clear();
-    this.contentsAtDelete.clear();
     const isAttachment = (fileId: string) => getAttachmentHashes(this.syncedDocs.folderDoc).has(fileId);
     for (const fileId of await this.findDeletedFiles()) {
       if (isAttachment(fileId) || this.syncedDocs.isNoteReceived(fileId)) {
@@ -163,12 +143,19 @@ export class LocalChangeSender {
       await this.sendDeleteOfUnchangedFile(fileId);
     }
     const file = this.localFileRecords.getFile(fileId);
-    if (file !== undefined && this.localFileRecords.hasUnsentEdit(fileId)) {
+    const isEditConfirmed = this.localFileRecords.hasUnsentEdit(fileId) && !this.syncedDocs.hasUnconfirmedEdit(fileId);
+    if (file !== undefined && isEditConfirmed) {
       await this.localFileRecords.saveFile(fileId, file);
     }
     const path = file?.path ?? this.syncedDocs.findPath(fileId);
-    if (path !== undefined && this.waitingNotePaths.delete(path)) {
+    if (path === undefined || !this.waitingNotePaths.delete(path)) {
+      return;
+    }
+    try {
       await this.sendFile(path);
+    } catch (error) {
+      this.waitingNotePaths.add(path);
+      throw error;
     }
   }
 
@@ -206,7 +193,7 @@ export class LocalChangeSender {
       await this.moveSyncedFile(fileId, newPath);
     }
     const isFolderLost = !this.localFolder.exists || isWholeFolderLost(missingFiles.size, this.localFileRecords.listFiles().size);
-    if (!isFolderLost) {
+    if (missingFiles.size === 0 || !isFolderLost) {
       return [...missingFiles.keys()];
     }
     new Notice(`Collab: all ${missingFiles.size} shared files were missing from this device, so Collab restores them and deletes nothing.`, 0);
@@ -221,16 +208,14 @@ export class LocalChangeSender {
     if (file === undefined || this.localFolder.hasFile(file.path)) {
       return;
     }
-    if (this.syncedDocs.getContent(fileId) === file.content) {
-      await this.sendDelete(fileId);
+    const contentAtDelete = this.contentsAtDelete.get(fileId) ?? file.content;
+    this.contentsAtDelete.delete(fileId);
+    if (this.syncedDocs.getContent(fileId) === contentAtDelete) {
+      await this.syncedDocs.changeFolder((folderDoc) => deleteFile(folderDoc, fileId));
+      await this.localFileRecords.removeFile(fileId);
       return;
     }
     // Without a record, the file comes back with the change of the other device.
-    await this.localFileRecords.removeFile(fileId);
-  }
-
-  private async sendDelete(fileId: string): Promise<void> {
-    await this.syncedDocs.changeFolder((folderDoc) => deleteFile(folderDoc, fileId));
     await this.localFileRecords.removeFile(fileId);
   }
 
@@ -325,6 +310,7 @@ export class LocalChangeSender {
   private async sendNoteChange(fileId: string, path: string, text: string): Promise<void> {
     const recordedText = this.localFileRecords.getFile(fileId)?.content;
     if (recordedText === undefined || text === recordedText) {
+      this.contentsAtDelete.delete(fileId);
       return;
     }
     if (this.syncedDocs.isFolderReceived && !this.syncedDocs.hasFile(fileId)) {
@@ -333,20 +319,21 @@ export class LocalChangeSender {
       return;
     }
     const isReceived = this.syncedDocs.isNoteReceived(fileId);
-    // An open editor puts the text in the note doc while the person types it, before the file changes.
-    const isOpenInEditor = this.syncedDocs.isOpenInEditor(fileId);
+    // An open editor puts the text in the note doc while the person types it, before the file changes. A file that was deleted and created again has other text.
+    const isOpenInEditor = this.syncedDocs.isOpenInEditor(fileId) && !this.contentsAtDelete.has(fileId);
     if (!isReceived && (isOpenInEditor || this.syncedDocs.getContent(fileId) === text)) {
       await this.localFileRecords.saveUnsentEdit(fileId, { path, content: text });
       return;
     }
     if (isOpenInEditor) {
-      await this.localFileRecords.saveFile(fileId, { path, content: text });
+      await this.saveSentText(fileId, path, text);
       return;
     }
     if (!isReceived) {
       this.waitingNotePaths.add(path);
       return;
     }
+    this.contentsAtDelete.delete(fileId);
     const mergedText = mergeTextChange(recordedText, text, this.syncedDocs.getText(fileId));
     if (mergedText === null) {
       await this.localFileRecords.removeFile(fileId);
@@ -354,7 +341,15 @@ export class LocalChangeSender {
       return;
     }
     await this.syncedDocs.changeText(fileId, mergedText);
-    await this.localFileRecords.saveFile(fileId, { path, content: text });
+    await this.saveSentText(fileId, path, text);
+  }
+
+  private async saveSentText(fileId: string, path: string, text: string): Promise<void> {
+    if (this.syncedDocs.hasUnconfirmedEdit(fileId)) {
+      await this.localFileRecords.saveUnsentEdit(fileId, { path, content: text });
+    } else {
+      await this.localFileRecords.saveFile(fileId, { path, content: text });
+    }
   }
 
   /** Returns true when the path belongs to a synced file that this device did not have yet, so the local file is not a new one. */

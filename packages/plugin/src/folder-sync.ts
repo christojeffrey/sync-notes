@@ -107,6 +107,7 @@ export class FolderSync {
       ...sharedOptions,
       localChangeSender: this.localChangeSender,
       onDownloadWaiting: (fileId) => this.startDownload(fileId),
+      onFilesGone: () => this.scheduleDeletes(),
     });
   }
 
@@ -247,24 +248,22 @@ export class FolderSync {
             this.sendLocalChange(newPath, () => localChangeSender.sendFile(newPath));
           }
         }
-        this.scheduleDeletes(localChangeSender);
+        this.scheduleDeletes();
       }),
       vault.on("delete", (file) => {
         const path = this.localFolder.toRelativePath(file.path);
         if (path !== null) {
           localChangeSender.rememberDelete(path);
         }
-        this.scheduleDeletes(localChangeSender);
+        this.scheduleDeletes();
       }),
     );
   }
 
-  /** Without a connection the deletes wait, and the next connection finds them. */
-  private scheduleDeletes(localChangeSender: LocalChangeSender): void {
+  /** The answer of the relay sends the deletes, because it also brings the edits that a dead connection held back. Without a connection the next one does it. */
+  private scheduleDeletes(): void {
     window.clearTimeout(this.deleteTimer);
-    if (this.syncedDocs.isFolderReceived) {
-      this.deleteTimer = window.setTimeout(() => this.sendLocalChange("", () => localChangeSender.sendDeletes()), DELETE_DELAY_MILLIS);
-    }
+    this.deleteTimer = window.setTimeout(() => this.connection.requestDoc(FOLDER_DOC_NAME), DELETE_DELAY_MILLIS);
   }
 
   private sendLocalChange(path: string, work: () => Promise<void>): void {
@@ -285,7 +284,7 @@ export class FolderSync {
       return;
     }
     if (docName === FOLDER_DOC_NAME) {
-      this.sendOfflineChanges();
+      this.sendWaitingChanges();
       return;
     }
     void this.runDiskWork(docName, async () => this.localChangeSender?.sendWaitingNote(docName)).then(() => {
@@ -296,13 +295,13 @@ export class FolderSync {
     });
   }
 
-  private sendOfflineChanges(): void {
+  private sendWaitingChanges(): void {
     const { localChangeSender } = this;
     if (localChangeSender === null) {
       return;
     }
     // The deletes come first, because they also find the renames, and a renamed file is not a new one.
-    this.sendLocalChange("", () => localChangeSender.sendOfflineDeletes());
+    this.sendLocalChange("", () => localChangeSender.sendDeletes());
     localChangeSender.takeWaitingNotePaths().forEach((path) => this.sendLocalChange(path, () => localChangeSender.sendFile(path)));
     void this.runDiskWork("", async () => this.startUploads());
   }
@@ -419,6 +418,9 @@ export class FolderSync {
     window.clearTimeout(this.noteWriteTimers.get(fileId));
     const timer = window.setTimeout(() => {
       this.noteWriteTimers.delete(fileId);
+      if (this.syncedDocs.hasUnconfirmedEdit(fileId)) {
+        this.connection.requestDoc(fileId);
+      }
       void this.runDiskWork(fileId, () => this.localFileWriter.writeNoteText(fileId));
     }, DISK_WRITE_DELAY_MILLIS);
     this.noteWriteTimers.set(fileId, timer);

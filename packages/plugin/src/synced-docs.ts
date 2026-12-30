@@ -36,6 +36,8 @@ export class SyncedDocs {
   private readonly noteDocs = new Map<string, NoteDoc>();
   /** The notes whose state the relay has not sent since this device connected. */
   private readonly unsyncedNoteIds = new Set<string>();
+  /** The notes that got an edit on this device which the relay has not confirmed yet. */
+  private readonly unconfirmedEditIds = new Set<string>();
   private isFolderDocReceived = false;
 
   constructor(private readonly options: SyncedDocsOptions) {
@@ -102,6 +104,10 @@ export class SyncedDocs {
     return this.noteDocs.has(fileId) && !this.unsyncedNoteIds.has(fileId);
   }
 
+  hasUnconfirmedEdit(fileId: string): boolean {
+    return this.unconfirmedEditIds.has(fileId);
+  }
+
   /** Called when the connection is lost, because other devices can change every doc until the relay sends it again. */
   forgetRelayStates(): void {
     this.isFolderDocReceived = false;
@@ -117,7 +123,12 @@ export class SyncedDocs {
     }
     const doc = new Y.Doc();
     const persistence = new IndexeddbPersistence(this.options.toLocalDatabaseName(fileId), doc);
-    doc.on("update", () => this.options.onNoteTextChange(fileId));
+    doc.on("update", (_update: Uint8Array, origin: unknown) => {
+      if (origin !== this.options.connection && origin !== persistence) {
+        this.unconfirmedEditIds.add(fileId);
+      }
+      this.options.onNoteTextChange(fileId);
+    });
     const noteDoc: NoteDoc = { doc, persistence, awareness: null, editorCount: 0, hasRelayState: false };
     this.noteDocs.set(fileId, noteDoc);
     this.unsyncedNoteIds.add(fileId);
@@ -144,6 +155,10 @@ export class SyncedDocs {
       return;
     }
     this.unsyncedNoteIds.delete(docName);
+    // A note that another device deleted keeps the mark, so that the edit survives the delete.
+    if (this.hasFile(docName)) {
+      this.unconfirmedEditIds.delete(docName);
+    }
     const noteDoc = this.noteDocs.get(docName);
     if (noteDoc !== undefined) {
       noteDoc.hasRelayState = true;

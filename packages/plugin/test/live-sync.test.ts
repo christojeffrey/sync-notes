@@ -246,3 +246,18 @@ test("a file that a person creates while a note of another device is written at 
 
   await waitForAll([laptop, phone], { "Keep.md": "Keep", "New/Plan.md": "theirs", "New/Plan (conflict).md": "mine" });
 });
+
+test("an open note that a program deletes and creates again keeps its new text", async () => {
+  const laptop = await shareFiles({ "Plan.md": "First", "Keep.md": "Keep" });
+  const phone = await joinDevice();
+  const planId = phone.folderSync!.findFileId("Plan.md")!;
+  phone.folderSync!.openInEditor(planId);
+  await removeFile(phone, "Plan.md");
+  await phone.vault.create("Plan.md", "Rewritten");
+  await Bun.sleep(100);
+
+  phone.folderSync!.closeInEditor(planId);
+
+  await Bun.sleep(1200);
+  await waitForAll([laptop, phone], { "Plan.md": "Rewritten", "Keep.md": "Keep" });
+});

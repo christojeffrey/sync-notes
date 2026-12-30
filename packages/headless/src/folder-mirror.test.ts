@@ -120,8 +120,8 @@ class TestDevice {
     await Bun.sleep(15);
   }
 
-  syncOnce(): Promise<boolean> {
-    return this.folderMirror!.syncOnce(true);
+  syncOnce(isDiskScanned = true): Promise<boolean> {
+    return this.folderMirror!.syncOnce(isDiskScanned);
   }
 
   write(path: string, content: string | Uint8Array): void {
@@ -371,6 +371,21 @@ test("a folder that lost all its files gets them back and deletes nothing on the
     expect(device.list()).toEqual(["1.md", "2.md", "3.md", "4.md"]);
   }
   expect(pi.read("1.md")).toBe("1");
+});
+
+test("a new note that arrives after all files vanished does not turn them into deletes", async () => {
+  const { pi, mac } = await startPair(FOUR_NOTES);
+  mac.write("New.md", "New");
+  await mac.sync();
+
+  pi.list().forEach((path) => pi.remove(path));
+  await pi.syncOnce(false);
+  await pi.sync();
+  await mac.sync();
+
+  for (const device of [pi, mac]) {
+    expect(device.list()).toEqual(["1.md", "2.md", "3.md", "4.md", "New.md"]);
+  }
 });
 
 test("a person can delete many files at once", async () => {
