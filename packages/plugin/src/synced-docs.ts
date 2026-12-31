@@ -3,6 +3,7 @@ import { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
 import {
   FOLDER_DOC_NAME,
+  type SyncConnection,
   applyTextDiff,
   getAttachmentHashes,
   getFilePaths,
@@ -11,7 +12,6 @@ import {
   isSyncablePath,
   refuseTooLargeNote,
 } from "@sync-notes/protocol";
-import type { SyncConnection } from "./sync-connection";
 
 type NoteDoc = {
   doc: Y.Doc;

@@ -1,6 +1,6 @@
 import { Setting } from "obsidian";
+import { describeServerAddress } from "@sync-notes/protocol";
 import type SyncNotesPlugin from "./main";
-import { describeServerAddress } from "./server-address";
 
 /** The server addresses as rows that a person drags into order. */
 export class AddressList {

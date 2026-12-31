@@ -1,4 +1,6 @@
-import { type DeviceCredentials, DeviceHandshake, type HandshakeResult, SERVER_PORT, SYNC_SUBPROTOCOL, WRONG_PASSWORD_CLOSE_CODE } from "@sync-notes/protocol";
+import { SYNC_SUBPROTOCOL, WRONG_PASSWORD_CLOSE_CODE } from "./frame";
+import { type DeviceCredentials, DeviceHandshake, type HandshakeResult } from "./handshake";
+import { SERVER_PORT } from "./server-check";
 
 const CHECK_TIMEOUT_MILLIS = 8000;
 
@@ -36,11 +38,11 @@ export function checkServer(serverUrl: string, credentials: DeviceCredentials): 
     const socket = new WebSocket(serverUrl, SYNC_SUBPROTOCOL);
     const handshake = new DeviceHandshake(credentials, (message) => socket.send(message));
     const finish = (result: ServerCheckResult) => {
-      window.clearTimeout(timer);
+      clearTimeout(timer);
       resolve(result);
       socket.close();
     };
-    const timer = window.setTimeout(() => finish({ kind: "noAnswer" }), CHECK_TIMEOUT_MILLIS);
+    const timer = setTimeout(() => finish({ kind: "noAnswer" }), CHECK_TIMEOUT_MILLIS);
     socket.onopen = () => handshake.start();
     socket.onmessage = async ({ data }: MessageEvent<string>) => {
       const result = await handshake.readMessage(data);

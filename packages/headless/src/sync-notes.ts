@@ -21,9 +21,6 @@ Examples:
 
 A command is about the folder you are in. For another one, add --folder ~/Documents/notes`;
 
-// The plugin's connection code calls window.setTimeout, and Bun has no window.
-Object.assign(globalThis, { window: globalThis });
-
 const terminal = new Terminal();
 try {
   await runCommand();

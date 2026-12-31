@@ -23,7 +23,6 @@
         "sync-notes": "./src/sync-notes.ts",
       },
       "dependencies": {
-        "@sync-notes/plugin": "workspace:*",
         "@sync-notes/protocol": "workspace:*",
       },
       "devDependencies": {

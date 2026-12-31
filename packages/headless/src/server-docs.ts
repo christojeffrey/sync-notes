@@ -1,6 +1,15 @@
 import * as Y from "yjs";
-import { type DeviceCredentials, FOLDER_DOC_NAME, getAttachmentHashes, getFilePaths, isNotePath, isSyncablePath } from "@sync-notes/protocol";
-import { type ConnectionStatus, SyncConnection, type SyncConnectionEvents } from "@sync-notes/plugin/src/sync-connection";
+import {
+  type ConnectionStatus,
+  type DeviceCredentials,
+  FOLDER_DOC_NAME,
+  SyncConnection,
+  type SyncConnectionEvents,
+  getAttachmentHashes,
+  getFilePaths,
+  isNotePath,
+  isSyncablePath,
+} from "@sync-notes/protocol";
 import type { BlobClient } from "./blob-client";
 import type { ProblemLog } from "./problem-log";
 import type { SyncedFileStore } from "./synced-file-store";

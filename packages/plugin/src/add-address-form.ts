@@ -1,7 +1,7 @@
 import { Platform, Setting, type TextComponent } from "obsidian";
+import { type ServerCheckResult, checkServer, describeServerAddress, readServerAddress } from "@sync-notes/protocol";
 import type SyncNotesPlugin from "./main";
 import { findServerUrls } from "./server-finder";
-import { type ServerCheckResult, checkServer, describeServerAddress, readServerAddress } from "./server-address";
 
 /** Asks for an address, and adds it only when the server at that address accepts the password. */
 export class AddAddressForm {

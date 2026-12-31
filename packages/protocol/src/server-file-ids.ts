@@ -1,5 +1,7 @@
-import { type DeviceCredentials, FOLDER_DOC_NAME, getFilePaths } from "@sync-notes/protocol";
 import * as Y from "yjs";
+import { getFilePaths } from "./folder-doc";
+import { FOLDER_DOC_NAME } from "./frame";
+import type { DeviceCredentials } from "./handshake";
 import { type ConnectionStatus, SyncConnection } from "./sync-connection";
 
 /** Reads which files a server has, and sends it nothing of this device. */

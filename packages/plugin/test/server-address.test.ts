@@ -1,11 +1,17 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { FOLDER_DOC_NAME, SYNC_SUBPROTOCOL, addFile, encodeDocUpdateFrame } from "@sync-notes/protocol";
+import {
+  FOLDER_DOC_NAME,
+  SYNC_SUBPROTOCOL,
+  addFile,
+  checkServer,
+  describeServerAddress,
+  encodeDocUpdateFrame,
+  readServerAddress,
+} from "@sync-notes/protocol";
 import { ServerIdentity } from "@sync-notes/server/src/server-identity";
 import * as Y from "yjs";
 import {
-  checkServer,
-  describeServerAddress,
   editFile,
   joinDevice,
   makeDevice,
@@ -15,7 +21,6 @@ import {
   readServer,
   readServerKey,
   removeFile,
-  readServerAddress,
   shareFiles,
   startOtherServer,
   startSync,

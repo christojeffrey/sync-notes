@@ -2,13 +2,16 @@ import { type App, type EventRef, Notice, type TAbstractFile, TFile, TFolder } f
 import type { Awareness } from "y-protocols/awareness";
 import type * as Y from "yjs";
 import {
+  type ConnectionStatus,
   FOLDER_DOC_NAME,
+  ServerFileIds,
+  SyncConnection,
   getAttachmentHashes,
   getFilePaths,
   isNotePath,
-  toVaultId,
   planDiskChanges,
   renamePathCollisions,
+  toVaultId,
 } from "@sync-notes/protocol";
 import { LocalChangeSender } from "./local-change-sender";
 import { LocalFileRecords } from "./local-file-records";
@@ -16,8 +19,6 @@ import { LocalFileWriter } from "./local-file-writer";
 import { LocalFolder, listFilesIn } from "./local-folder";
 import { BlobTransfer } from "./blob-transfer";
 import type { SyncNotesSettings } from "./settings";
-import { ServerFileIds } from "./server-file-ids";
-import { type ConnectionStatus, SyncConnection } from "./sync-connection";
 import { SyncedDocs } from "./synced-docs";
 import { QueueStoppedError, WorkQueue } from "./work-queue";
 

@@ -1,4 +1,4 @@
-import { SERVER_PORT } from "@sync-notes/protocol";
+import { SERVER_PORT } from "./server-check";
 
 const TAILSCALE_TIMEOUT_MILLIS = 5000;
 
