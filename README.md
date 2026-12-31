@@ -20,9 +20,9 @@ Every device needs this password, and anyone who has it can read and change the 
 
 ## Connect a device
 
-1. Run `bun run build:plugin`. It builds the plugin in `packages/plugin`.
-2. Create the folder `.obsidian/plugins/sync-notes/` in your vault. Copy `main.js` and `manifest.json` from the plugin package into it.
-3. Turn on Tailscale, and enable Sync Notes in Obsidian under Community plugins.
+1. In Obsidian, install and enable the community plugin BRAT. It installs Sync Notes from here and keeps it up to date.
+2. In the BRAT settings, click "Add beta plugin" and enter `https://github.com/christojeffrey/sync-notes`.
+3. Turn on Tailscale, and check that Sync Notes is enabled under Community plugins.
 4. In the Sync Notes settings, enter the password, and the same vault name on every device.
 5. Click "Add address", choose your server under "From Tailscale", and click Add. On a phone, open the address that the server prints when it starts, and tap "Set up in Obsidian".
 

@@ -2,3 +2,4 @@ node_modules/
 packages/plugin/main.js
 packages/server/data/
 dev/
+dist/

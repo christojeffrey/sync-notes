@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, sep } from "node:path";
+import { INSTALL_NAME } from "./install-name";
 
 /** One folder that this computer syncs, as its settings file has it. */
 export type SyncedFolder = {
@@ -15,8 +16,8 @@ export type SyncedFolder = {
   isDownloadOnly: boolean;
 };
 
-const SETTINGS_PATH = join(homedir(), ".config/sync-notes");
-const STATE_PATH = join(homedir(), ".local/state/sync-notes");
+const SETTINGS_PATH = join(homedir(), ".config", INSTALL_NAME);
+const STATE_PATH = join(homedir(), ".local/state", INSTALL_NAME);
 
 /** The name of the settings file, the state folder and the systemd service of a folder. */
 export function toFolderId(folderPath: string): string {
