@@ -6,7 +6,7 @@ import type SyncNotesPlugin from "./main";
 export type SyncNotesSettings = {
   /** Tried in this order. */
   serverUrls: string[];
-  /** The public key of the relay that has the notes, or null before the first address. */
+  /** The public key of the server that has the notes, or null before the first address. */
   serverKey: string | null;
   /** Devices with the same vault name sync the same notes. */
   vaultName: string;

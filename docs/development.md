@@ -3,7 +3,7 @@
 Run the checks:
 
 ```bash
-bun test
+bun run test
 ```
 
 ```bash

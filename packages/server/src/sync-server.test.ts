@@ -19,7 +19,7 @@ import {
   encodeSyncStep1Frame,
   getNoteText,
   provePassword,
-} from "@obsidian-collab/protocol";
+} from "@sync-notes/protocol";
 import { startSyncServer } from "./sync-server";
 
 const PASSWORD = "test-password";
@@ -40,7 +40,7 @@ afterEach(() => {
 });
 
 function makeBlobFolder(): string {
-  const blobFolderPath = mkdtempSync(join(tmpdir(), "collab-blobs-"));
+  const blobFolderPath = mkdtempSync(join(tmpdir(), "sync-notes-blobs-"));
   blobFolderPaths.push(blobFolderPath);
   return blobFolderPath;
 }
@@ -339,7 +339,7 @@ test("a device that reads too slowly is disconnected, so it does not miss a drop
   const whenEnded = new Promise<void>((resolve) => slowSocket.on("close", () => resolve()));
   slowSocket.on("error", () => {});
   slowSocket.write(
-    `GET / HTTP/1.1\r\nHost: relay\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Protocol: ${SYNC_SUBPROTOCOL}\r\n` +
+    `GET / HTTP/1.1\r\nHost: server\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Protocol: ${SYNC_SUBPROTOCOL}\r\n` +
       "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
   );
   await new Promise<void>((resolve) => slowSocket.once("data", () => resolve()));

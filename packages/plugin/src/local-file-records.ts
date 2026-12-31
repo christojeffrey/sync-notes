@@ -25,7 +25,7 @@ type FileRecord = {
   file: LocalFile | null;
   /** What the file becomes when the current write is complete. After a crash it marks a file that may be cut off. */
   unfinishedWrite: LocalFile | null;
-  /** True from the moment that this device edits the note until the relay confirms that it has the edit. Until then a delete of another device must not win. */
+  /** True from the moment that this device edits the note until the server confirms that it has the edit. Until then a delete of another device must not win. */
   hasUnsentEdit: boolean;
   /** What the synced file held when the local file was deleted or moved away. It shows an edit of another device that arrived since. Missing for a file that is still there. */
   contentAtDelete?: string;

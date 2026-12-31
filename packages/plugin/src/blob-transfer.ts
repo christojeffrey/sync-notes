@@ -5,7 +5,7 @@ export async function hashBytes(bytes: ArrayBuffer): Promise<string> {
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/** Sends and gets the bytes of attachments over HTTP, on the host and port of the relay's WebSocket. */
+/** Sends and gets the bytes of attachments over HTTP, on the host and port of the server's WebSocket. */
 export class BlobTransfer {
   private serverUrl = "";
   private blobToken = "";

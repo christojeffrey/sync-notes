@@ -12,19 +12,19 @@ import {
   isWholeFolderLost,
   refuseTooLargeNote,
   renameFile,
-} from "@obsidian-collab/protocol";
+} from "@sync-notes/protocol";
 import { type BlobClient, hashBytes } from "./blob-client";
 import { type FileStamp, type LocalFolder, isSameStamp } from "./local-folder";
 import { EMPTY_HASH, decodeNoteText, encodeNoteText, loadNoteState } from "./note-text";
 import type { ProblemLog } from "./problem-log";
-import type { RelayDocs } from "./relay-docs";
+import type { ServerDocs } from "./server-docs";
 import type { SyncedFile, SyncedFileStore } from "./synced-file-store";
 
 // A program that is still writing a file changes it again within this time.
 const SETTLE_MILLIS = 1000;
 
 export type LocalChangeSenderOptions = {
-  relayDocs: RelayDocs;
+  serverDocs: ServerDocs;
   localFolder: LocalFolder;
   syncedFileStore: SyncedFileStore;
   blobClient: BlobClient;
@@ -32,11 +32,11 @@ export type LocalChangeSenderOptions = {
   log: (message: string) => void;
 };
 
-/** Finds what changed on disk since the last sync, and sends it to the relay. */
+/** Finds what changed on disk since the last sync, and sends it to the server. */
 export class LocalChangeSender {
   /** The files that the last pass did not find. An editor can remove a file for a moment while it saves. */
   private missingFileIds = new Set<string>();
-  /** The changed notes that wait until the relay sends their doc. */
+  /** The changed notes that wait until the server sends their doc. */
   private waitingNoteIds = new Set<string>();
   private hasUnsettledFiles = false;
   private isFirstScan = true;
@@ -46,19 +46,19 @@ export class LocalChangeSender {
 
   /** True when the next pass must look at the disk again to finish what this pass found. */
   get hasUnconfirmedChanges(): boolean {
-    const { relayDocs } = this.options;
-    const isWaitOver = [...this.waitingNoteIds].some((fileId) => relayDocs.isNoteReceived(fileId));
+    const { serverDocs } = this.options;
+    const isWaitOver = [...this.waitingNoteIds].some((fileId) => serverDocs.isNoteReceived(fileId));
     return this.hasUnsettledFiles || this.missingFileIds.size > 0 || isWaitOver;
   }
 
   async sendLocalChanges(): Promise<void> {
-    const { localFolder, relayDocs, syncedFileStore, problemLog } = this.options;
+    const { localFolder, serverDocs, syncedFileStore, problemLog } = this.options;
     const fileStamps = localFolder.listFiles();
     if (this.isFirstScan) {
       this.isFirstScan = false;
       this.restoreEmptiedFiles(fileStamps);
     }
-    const filePaths = relayDocs.listFilePaths();
+    const filePaths = serverDocs.listFilePaths();
     const syncedPaths = new Set(syncedFileStore.listSyncedFiles().map(({ path }) => path));
     const syncedFiles = syncedFileStore.listSyncedFiles().filter(({ fileId }) => filePaths.has(fileId));
     const unknownPaths = [...fileStamps.keys()].filter((path) => !syncedPaths.has(path));
@@ -78,7 +78,7 @@ export class LocalChangeSender {
       const fileStamp = fileStamps.get(path);
       return fileStamp !== undefined && !isSameStamp(fileStamp, stamp) && isSettled(fileStamp);
     });
-    const waitingFiles = [...deletedFiles, ...changedFiles].filter((syncedFile) => this.isWaitingForRelay(syncedFile));
+    const waitingFiles = [...deletedFiles, ...changedFiles].filter((syncedFile) => this.isWaitingForServer(syncedFile));
     this.waitingNoteIds = new Set(waitingFiles.map(({ fileId }) => fileId));
     this.sendDeletes(deletedFiles.filter(({ fileId }) => !this.waitingNoteIds.has(fileId)));
     for (const changedFile of changedFiles.filter(({ fileId }) => !this.waitingNoteIds.has(fileId))) {
@@ -96,7 +96,7 @@ export class LocalChangeSender {
 
   /** Lets the synced content return to files that lost theirs while the client did not run. */
   private restoreEmptiedFiles(fileStamps: Map<string, FileStamp>): void {
-    const { relayDocs, syncedFileStore, log } = this.options;
+    const { serverDocs, syncedFileStore, log } = this.options;
     const emptiedFiles = syncedFileStore.listSyncedFiles().filter(({ path, stamp }) => stamp.size > 0 && fileStamps.get(path)?.size === 0);
     if (!areEmptyFilesDamaged(emptiedFiles.length)) {
       return;
@@ -104,7 +104,7 @@ export class LocalChangeSender {
     log(`${emptiedFiles.length} files became empty while the sync did not run, so their content is restored`);
     for (const emptiedFile of emptiedFiles) {
       syncedFileStore.saveSyncedFile({ ...emptiedFile, hash: EMPTY_HASH, stamp: fileStamps.get(emptiedFile.path)! });
-      relayDocs.markNoteChanged(emptiedFile.fileId);
+      serverDocs.markNoteChanged(emptiedFile.fileId);
     }
   }
 
@@ -115,14 +115,14 @@ export class LocalChangeSender {
     lostFiles.forEach(({ fileId }) => syncedFileStore.removeSyncedFile(fileId));
   }
 
-  /** Runs once for each connection, because the relay can lose its blobs while its clients keep the hashes. */
+  /** Runs once for each connection, because the server can lose its blobs while its clients keep the hashes. */
   async sendMissingBlobs(): Promise<void> {
-    const { relayDocs, syncedFileStore, blobClient, problemLog } = this.options;
-    const connectionId = relayDocs.connectionId;
+    const { serverDocs, syncedFileStore, blobClient, problemLog } = this.options;
+    const connectionId = serverDocs.connectionId;
     if (connectionId === this.blobsCheckedConnectionId) {
       return;
     }
-    const attachmentHashes = getAttachmentHashes(relayDocs.folderDoc);
+    const attachmentHashes = getAttachmentHashes(serverDocs.folderDoc);
     const attachments = syncedFileStore.listSyncedFiles().filter(({ fileId, hash }) => attachmentHashes.get(fileId) === hash);
     await problemLog.logFailure("the check for missing attachments", async () => {
       const missingHashes = new Set(await blobClient.findMissingHashes(attachments.map(({ hash }) => hash)));
@@ -154,16 +154,16 @@ export class LocalChangeSender {
     return isBlocked;
   }
 
-  /** Without the doc of the relay, a pass cannot tell whether another device changed the note too. */
-  private isWaitingForRelay({ fileId, noteState }: SyncedFile): boolean {
-    return noteState !== null && !this.options.relayDocs.isNoteReceived(fileId);
+  /** Without the doc of the server, a pass cannot tell whether another device changed the note too. */
+  private isWaitingForServer({ fileId, noteState }: SyncedFile): boolean {
+    return noteState !== null && !this.options.serverDocs.isNoteReceived(fileId);
   }
 
   private sendRename(syncedFile: SyncedFile, newPath: string): void {
-    const { relayDocs, syncedFileStore, log } = this.options;
+    const { serverDocs, syncedFileStore, log } = this.options;
     log(`Sent rename: ${syncedFile.path} -> ${newPath}`);
-    renameFile(relayDocs.folderDoc, syncedFile.fileId, newPath);
-    relayDocs.saveFolderState();
+    renameFile(serverDocs.folderDoc, syncedFile.fileId, newPath);
+    serverDocs.saveFolderState();
     syncedFileStore.saveSyncedFile({ ...syncedFile, path: newPath });
   }
 
@@ -173,27 +173,27 @@ export class LocalChangeSender {
   }
 
   private sendDelete(syncedFile: SyncedFile): void {
-    const { relayDocs, syncedFileStore, log } = this.options;
+    const { serverDocs, syncedFileStore, log } = this.options;
     syncedFileStore.removeSyncedFile(syncedFile.fileId);
     // Another device changed the file after the last sync, so the file comes back with that change.
     if (this.isChangedRemotely(syncedFile)) {
       return;
     }
     log(`Sent delete: ${syncedFile.path}`);
-    deleteFile(relayDocs.folderDoc, syncedFile.fileId);
-    relayDocs.saveFolderState();
+    deleteFile(serverDocs.folderDoc, syncedFile.fileId);
+    serverDocs.saveFolderState();
   }
 
   private isChangedRemotely({ fileId, hash, noteState }: SyncedFile): boolean {
-    const { relayDocs } = this.options;
+    const { serverDocs } = this.options;
     if (noteState === null) {
-      return getAttachmentHashes(relayDocs.folderDoc).get(fileId) !== hash;
+      return getAttachmentHashes(serverDocs.folderDoc).get(fileId) !== hash;
     }
-    return hashBytes(encodeNoteText(relayDocs.findNoteDoc(fileId)!)) !== hash;
+    return hashBytes(encodeNoteText(serverDocs.findNoteDoc(fileId)!)) !== hash;
   }
 
   private async sendChangedContent(syncedFile: SyncedFile, stamp: FileStamp): Promise<void> {
-    const { localFolder, relayDocs, syncedFileStore, log } = this.options;
+    const { localFolder, serverDocs, syncedFileStore, log } = this.options;
     const { fileId, path, noteState } = syncedFile;
     const bytes = await localFolder.readBytes(path);
     const hash = hashBytes(bytes);
@@ -202,7 +202,7 @@ export class LocalChangeSender {
       return;
     }
     if (noteState !== null) {
-      const noteDoc = relayDocs.findNoteDoc(fileId)!;
+      const noteDoc = serverDocs.findNoteDoc(fileId)!;
       const mergedNoteState = mergeNoteText(noteDoc, noteState, bytes);
       refuseTooLargeNote(mergedNoteState);
       log(`Sent change: ${path}`);
@@ -216,14 +216,14 @@ export class LocalChangeSender {
     } else {
       await this.options.blobClient.uploadBlob(hash, bytes);
       log(`Sent change: ${path}`);
-      changeAttachmentHash(relayDocs.folderDoc, fileId, hash);
-      relayDocs.saveFolderState();
+      changeAttachmentHash(serverDocs.folderDoc, fileId, hash);
+      serverDocs.saveFolderState();
       syncedFileStore.saveSyncedFile({ ...syncedFile, hash, stamp });
     }
   }
 
   private async sendNewFile(path: string, stamp: FileStamp): Promise<void> {
-    const { localFolder, relayDocs, blobClient, log } = this.options;
+    const { localFolder, serverDocs, blobClient, log } = this.options;
     const bytes = await localFolder.readBytes(path);
     const hash = hashBytes(bytes);
     if (isNotePath(path)) {
@@ -233,21 +233,21 @@ export class LocalChangeSender {
       refuseTooLargeNote(noteState);
       const fileId = crypto.randomUUID();
       // The text goes out before the path, so no device ever sees the note without its text.
-      Y.applyUpdate(relayDocs.addNoteDoc(fileId, null), noteState);
-      getFilePaths(relayDocs.folderDoc).set(fileId, path);
+      Y.applyUpdate(serverDocs.addNoteDoc(fileId, null), noteState);
+      getFilePaths(serverDocs.folderDoc).set(fileId, path);
       this.saveNewFile({ fileId, path, hash, stamp, noteState });
     } else {
       await blobClient.uploadBlob(hash, bytes);
-      const fileId = addAttachment(relayDocs.folderDoc, path, hash);
+      const fileId = addAttachment(serverDocs.folderDoc, path, hash);
       this.saveNewFile({ fileId, path, hash, stamp, noteState: null });
     }
     log(`Sent new file: ${path}`);
   }
 
   private saveNewFile(syncedFile: SyncedFile): void {
-    const { relayDocs, syncedFileStore } = this.options;
+    const { serverDocs, syncedFileStore } = this.options;
     syncedFileStore.saveTogether(() => {
-      relayDocs.saveFolderState();
+      serverDocs.saveFolderState();
       syncedFileStore.saveSyncedFile(syncedFile);
     });
   }

@@ -7,18 +7,18 @@ import {
   makeNotes,
   moveFile,
   readDevice,
-  readRelay,
+  readServer,
   removeFile,
   shareFiles,
   startSync,
   toFileContent,
-  useTestRelay,
+  useTestServer,
   waitForAll,
   waitForDevice,
-  waitForRelay,
+  waitForServer,
 } from "./devices";
 
-useTestRelay();
+useTestServer();
 
 test("a receive-only device gets every change of the other devices", async () => {
   const laptop = await shareFiles({ "Plan.md": "First", "Old.md": "Old", "Remove.md": "Remove", "Board.canvas": "First" });
@@ -76,11 +76,11 @@ test("a device that becomes receive-only does not send what it changed offline",
   startSync(phone);
   await Bun.sleep(500);
 
-  expect(readRelay()["Plan.md"]).toBe("First");
+  expect(readServer()["Plan.md"]).toBe("First");
   await waitForAll([laptop], { "Plan.md": "First", ...makeNotes(2) });
 });
 
-/** Leaves the phone with an edit that the relay never got, connected as a receive-only device. */
+/** Leaves the phone with an edit that the server never got, connected as a receive-only device. */
 async function makeReceiveOnlyWithUnsentEdit(phone: Device): Promise<void> {
   const { serverUrls } = phone.settings;
   await closeApp(phone);
@@ -104,7 +104,7 @@ test("a receive-only device keeps an edit that it never sent when another device
 
   await removeFile(laptop, "Plan.md");
 
-  await waitForRelay({ "Keep.md": "Keep" });
+  await waitForServer({ "Keep.md": "Keep" });
   await Bun.sleep(500);
   expect(readDevice(phone)).toEqual({ "Plan.md": "First and second", "Keep.md": "Keep" });
 });
@@ -115,7 +115,7 @@ test("an edit from before a device was receive-only wins over a delete when the 
   await makeReceiveOnlyWithUnsentEdit(phone);
   await closeApp(phone);
   await removeFile(laptop, "Plan.md");
-  await waitForRelay({ "Keep.md": "Keep" });
+  await waitForServer({ "Keep.md": "Keep" });
 
   phone.settings.isReceiveOnly = false;
   startSync(phone);

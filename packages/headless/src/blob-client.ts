@@ -1,8 +1,8 @@
-/** Reads and writes attachments on the relay, which serves them over HTTP on the host and port of its WebSocket. */
+/** Reads and writes attachments on the server, which serves them over HTTP on the host and port of its WebSocket. */
 export class BlobClient {
   private connection: { serverUrl: string; blobToken: string } | null = null;
 
-  /** Each connection can have another address, and gets a new token from the relay. */
+  /** Each connection can have another address, and gets a new token from the server. */
   useConnection(serverUrl: string, blobToken: string): void {
     this.connection = { serverUrl, blobToken };
   }
@@ -20,7 +20,7 @@ export class BlobClient {
     return bytes;
   }
 
-  /** Lists which of these blobs the relay does not have, for example after its data was reset. */
+  /** Lists which of these blobs the server does not have, for example after its data was reset. */
   async findMissingHashes(hashes: string[]): Promise<string[]> {
     const response = await this.request("missing", { method: "POST", body: JSON.stringify(hashes) });
     return response.json();

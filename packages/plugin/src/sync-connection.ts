@@ -13,7 +13,7 @@ import {
   encodeAwarenessFrame,
   encodeDocUpdateFrame,
   encodeSyncStep1Frame,
-} from "@obsidian-collab/protocol";
+} from "@sync-notes/protocol";
 
 const FIRST_RECONNECT_DELAY_MILLIS = 1000;
 const LONGEST_RECONNECT_DELAY_MILLIS = 30000;
@@ -33,25 +33,25 @@ export type ConnectionStatus =
   | { kind: "stopped" };
 
 export type SyncConnectionEvents = {
-  /** `hasRelayEveryEdit` is true when the answer proves that the relay has every update that this device made. */
-  onDocSynced: (docName: string, hasRelayEveryEdit: boolean) => void;
+  /** `hasServerEveryEdit` is true when the answer proves that the server has every update that this device made. */
+  onDocSynced: (docName: string, hasServerEveryEdit: boolean) => void;
   onStatusChange: (status: ConnectionStatus) => void;
 };
 
 /** What this connection knows about one doc. Every new connection starts without knowledge. */
 type DocProgress = {
-  /** One entry for each request that the relay has not answered yet, oldest first. */
+  /** One entry for each request that the server has not answered yet, oldest first. */
   unansweredRequests: { canProveEdits: boolean }[];
-  /** The updates from before this connection reach the relay just before its first answer arrives here. */
+  /** The updates from before this connection reach the server just before its first answer arrives here. */
   hasFirstAnswer: boolean;
   /** True after an update that was too large to send. */
   hasUnsentUpdate: boolean;
 };
 
-/** With "receive" the relay gets no doc update from this device, not even one from an earlier session. */
+/** With "receive" the server gets no doc update from this device, not even one from an earlier session. */
 export type SyncDirection = "sendAndReceive" | "receive";
 
-/** One WebSocket to the relay server that carries every doc of the shared folder. */
+/** One WebSocket to the server that carries every doc of the shared folder. */
 export class SyncConnection {
   private socket: WebSocket | null = null;
   private reconnectDelayMillis = FIRST_RECONNECT_DELAY_MILLIS;
@@ -59,7 +59,7 @@ export class SyncConnection {
   private connectTimer: number | null = null;
   private serverUrlIndex = 0;
   private isStopped = false;
-  /** The relay accepts docs only after the handshake. */
+  /** The server accepts docs only after the handshake. */
   private isAccepted = false;
   private readonly docs = new Map<string, Y.Doc>();
   private readonly awarenessByDocName = new Map<string, Awareness>();
@@ -116,7 +116,7 @@ export class SyncConnection {
         return;
       }
       const isPasswordWrong = event.code === WRONG_PASSWORD_CLOSE_CODE;
-      // A refusal can end by itself, for example when the relay gets the right password, so this device keeps trying.
+      // A refusal can end by itself, for example when the server gets the right password, so this device keeps trying.
       this.events.onStatusChange({ kind: isPasswordWrong ? "wrongPassword" : (refusal ?? "offline") });
       this.serverUrlIndex = this.isAccepted ? 0 : (this.serverUrlIndex + 1) % this.serverUrls.length;
       this.isAccepted = false;
@@ -173,8 +173,8 @@ export class SyncConnection {
   }
 
   /**
-   * Asks the relay for the doc again, and onDocSynced follows. The relay reads frames in order, so the answer proves
-   * that it has every update that this device sent before, and that this device has every earlier update of the relay.
+   * Asks the server for the doc again, and onDocSynced follows. The server reads frames in order, so the answer proves
+   * that it has every update that this device sent before, and that this device has every earlier update of the server.
    */
   requestDoc(docName: string): void {
     const doc = this.docs.get(docName);
@@ -219,8 +219,8 @@ export class SyncConnection {
       return;
     }
     const { reply, isSyncStep2, error } = applySyncFrame(frame, doc, this);
-    const hasRelayEveryEdit = isSyncStep2 && this.finishRequest(frame.docName);
-    // The only reply is the state that the relay misses.
+    const hasServerEveryEdit = isSyncStep2 && this.finishRequest(frame.docName);
+    // The only reply is the state that the server misses.
     if (reply !== null && this.direction !== "receive") {
       this.sendUpdate(frame.docName, reply);
     }
@@ -229,7 +229,7 @@ export class SyncConnection {
       return;
     }
     if (isSyncStep2) {
-      this.events.onDocSynced(frame.docName, hasRelayEveryEdit);
+      this.events.onDocSynced(frame.docName, hasServerEveryEdit);
     }
   }
 
@@ -242,7 +242,7 @@ export class SyncConnection {
     this.progressByDocName.set(docName, progress);
   }
 
-  /** Returns whether the answer proves that the relay has every update that this device made. */
+  /** Returns whether the answer proves that the server has every update that this device made. */
   private finishRequest(docName: string): boolean {
     const progress = this.progressByDocName.get(docName);
     const request = progress?.unansweredRequests.shift();
@@ -266,7 +266,7 @@ export class SyncConnection {
       return false;
     }
     if (frame.length > MAX_FRAME_BYTES) {
-      // The relay would close the connection, and each reconnect would send the same frame again.
+      // The server would close the connection, and each reconnect would send the same frame again.
       console.error("Sync Notes: a note is larger than the 16 MB that the server accepts, so its last changes do not sync");
       return false;
     }

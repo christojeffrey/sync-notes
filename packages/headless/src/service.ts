@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync, statSync } from "node:fs";
-import { toVaultId } from "@obsidian-collab/protocol";
+import { toVaultId } from "@sync-notes/protocol";
 import { BlobClient } from "./blob-client";
 import { FolderMirror } from "./folder-mirror";
 import { LocalFolder } from "./local-folder";

@@ -5,12 +5,12 @@ export function getFilePaths(folderDoc: Y.Doc): Y.Map<string> {
   return folderDoc.getMap<string>("files");
 }
 
-/** Maps the file id of each attachment to the SHA-256 hash of its bytes, which name its blob on the relay. */
+/** Maps the file id of each attachment to the SHA-256 hash of its bytes, which name its blob on the server. */
 export function getAttachmentHashes(folderDoc: Y.Doc): Y.Map<string> {
   return folderDoc.getMap<string>("attachmentHashes");
 }
 
-/** A note has a note doc with its text; every other file is an attachment with a blob on the relay. */
+/** A note has a note doc with its text; every other file is an attachment with a blob on the server. */
 export function isNotePath(path: string): boolean {
   return path.endsWith(".md");
 }

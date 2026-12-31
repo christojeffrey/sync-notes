@@ -75,7 +75,7 @@ export class LocalFolder {
     const parentDiskPath = dirname(diskPath);
     const replacedStats = this.readStats(relativePath);
     await mkdir(parentDiskPath, { recursive: true });
-    const tempPath = join(parentDiskPath, `.collab-${crypto.randomUUID()}.tmp`);
+    const tempPath = join(parentDiskPath, `.sync-notes-${crypto.randomUUID()}.tmp`);
     let stamp: FileStamp;
     try {
       const tempFile = await open(tempPath, "wx");

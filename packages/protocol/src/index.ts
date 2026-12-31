@@ -3,6 +3,6 @@ export * from "./folder-doc";
 export * from "./frame";
 export * from "./handshake";
 export * from "./text-diff";
-export * from "./relay-address";
+export * from "./server-check";
 export * from "./file-loss";
 export * from "./note-size";

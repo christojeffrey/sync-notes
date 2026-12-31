@@ -1,9 +1,9 @@
 import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
-import { type DeviceCredentials, RELAY_ANSWER, RELAY_CHECK_PATH, RELAY_PORT, toVaultId } from "@obsidian-collab/protocol";
-import { checkServer, describeServerAddress, readServerAddress } from "@obsidian-collab/plugin/src/server-address";
-import { ServerFileIds } from "@obsidian-collab/plugin/src/server-file-ids";
-import { listOwnDeviceHosts } from "@obsidian-collab/plugin/src/tailscale-devices";
+import { type DeviceCredentials, SERVER_ANSWER, SERVER_CHECK_PATH, SERVER_PORT, toVaultId } from "@sync-notes/protocol";
+import { checkServer, describeServerAddress, readServerAddress } from "@sync-notes/plugin/src/server-address";
+import { ServerFileIds } from "@sync-notes/plugin/src/server-file-ids";
+import { listOwnDeviceHosts } from "@sync-notes/plugin/src/tailscale-devices";
 import { CommandError } from "./command-error";
 import { LocalFolder } from "./local-folder";
 import { SyncedFileStore } from "./synced-file-store";
@@ -29,7 +29,7 @@ export type FoundServers = { localUrls: string[]; tailscaleUrls: string[] };
 /** Looks on this computer and on the other Tailscale devices of the same account. */
 export async function findServers(): Promise<FoundServers> {
   const tailscaleHosts = await listOwnDeviceHosts(() => Bun.$`tailscale status --json`.quiet().json()).catch(() => []);
-  const [localUrls, tailscaleUrls] = await Promise.all([findRelayUrls([`localhost:${RELAY_PORT}`]), findRelayUrls(tailscaleHosts)]);
+  const [localUrls, tailscaleUrls] = await Promise.all([findServerUrls([`localhost:${SERVER_PORT}`]), findServerUrls(tailscaleHosts)]);
   return { localUrls, tailscaleUrls };
 }
 
@@ -124,15 +124,15 @@ function listSyncedFileIds(folderPath: string): string[] {
   return fileIds;
 }
 
-async function findRelayUrls(hosts: string[]): Promise<string[]> {
-  const areRelays = await Promise.all(hosts.map(isRelay));
-  return hosts.filter((_host, index) => areRelays[index]).map((host) => `ws://${host}`);
+async function findServerUrls(hosts: string[]): Promise<string[]> {
+  const areServers = await Promise.all(hosts.map(isServer));
+  return hosts.filter((_host, index) => areServers[index]).map((host) => `ws://${host}`);
 }
 
-async function isRelay(host: string): Promise<boolean> {
+async function isServer(host: string): Promise<boolean> {
   try {
-    const response = await fetch(`http://${host}${RELAY_CHECK_PATH}`, { signal: AbortSignal.timeout(SEARCH_TIMEOUT_MILLIS) });
-    return (await response.text()) === RELAY_ANSWER;
+    const response = await fetch(`http://${host}${SERVER_CHECK_PATH}`, { signal: AbortSignal.timeout(SEARCH_TIMEOUT_MILLIS) });
+    return (await response.text()) === SERVER_ANSWER;
   } catch {
     return false;
   }

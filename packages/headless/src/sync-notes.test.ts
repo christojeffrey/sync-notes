@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { startSyncServer } from "@obsidian-collab/server/src/sync-server";
+import { startSyncServer } from "@sync-notes/server/src/sync-server";
 
 const PASSWORD = "test-password";
 const COMMAND_TIMEOUT_MILLIS = 25_000;

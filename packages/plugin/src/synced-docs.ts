@@ -9,7 +9,7 @@ import {
   getNoteText,
   isNotePath,
   refuseTooLargeNote,
-} from "@obsidian-collab/protocol";
+} from "@sync-notes/protocol";
 import { isSyncablePath } from "./local-folder";
 import type { SyncConnection } from "./sync-connection";
 
@@ -19,8 +19,8 @@ type NoteDoc = {
   /** Made when the note first opens and kept until the doc unloads: a new Awareness restarts its clock, and other devices ignore a clock that went back. */
   awareness: Awareness | null;
   editorCount: number;
-  /** False until the relay has sent the note at least once since the plugin started. */
-  hasRelayState: boolean;
+  /** False until the server has sent the note at least once since the plugin started. */
+  hasServerState: boolean;
 };
 
 export type SyncedDocsOptions = {
@@ -37,7 +37,7 @@ export class SyncedDocs {
   /** Null until load. */
   private folderPersistence: IndexeddbPersistence | null = null;
   private readonly noteDocs = new Map<string, NoteDoc>();
-  /** The notes whose state the relay has not sent since this device connected. */
+  /** The notes whose state the server has not sent since this device connected. */
   private readonly unsyncedNoteIds = new Set<string>();
   private isFolderDocReceived = false;
 
@@ -106,8 +106,8 @@ export class SyncedDocs {
     return this.noteDocs.has(fileId) && !this.unsyncedNoteIds.has(fileId);
   }
 
-  /** Called when the connection is lost, because other devices can change every doc until the relay sends it again. */
-  forgetRelayStates(): void {
+  /** Called when the connection is lost, because other devices can change every doc until the server sends it again. */
+  forgetServerStates(): void {
     this.isFolderDocReceived = false;
     for (const fileId of this.noteDocs.keys()) {
       this.unsyncedNoteIds.add(fileId);
@@ -127,7 +127,7 @@ export class SyncedDocs {
       }
       this.options.onNoteTextChange(fileId);
     });
-    const noteDoc: NoteDoc = { doc, persistence, awareness: null, editorCount: 0, hasRelayState: false };
+    const noteDoc: NoteDoc = { doc, persistence, awareness: null, editorCount: 0, hasServerState: false };
     this.noteDocs.set(fileId, noteDoc);
     this.unsyncedNoteIds.add(fileId);
     this.options.connection.addDoc(fileId, doc);
@@ -147,7 +147,7 @@ export class SyncedDocs {
     noteDoc.doc.destroy();
   }
 
-  markRelayStateReceived(docName: string): void {
+  markServerStateReceived(docName: string): void {
     if (docName === FOLDER_DOC_NAME) {
       this.isFolderDocReceived = true;
       return;
@@ -155,7 +155,7 @@ export class SyncedDocs {
     this.unsyncedNoteIds.delete(docName);
     const noteDoc = this.noteDocs.get(docName);
     if (noteDoc !== undefined) {
-      noteDoc.hasRelayState = true;
+      noteDoc.hasServerState = true;
     }
   }
 
@@ -166,7 +166,7 @@ export class SyncedDocs {
       return getAttachmentHashes(this.folderDoc).get(fileId);
     }
     const text = getNoteText(noteDoc.doc).toString();
-    return text !== "" || noteDoc.hasRelayState ? text : undefined;
+    return text !== "" || noteDoc.hasServerState ? text : undefined;
   }
 
   getText(fileId: string): string {

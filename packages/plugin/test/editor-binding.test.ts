@@ -6,15 +6,15 @@ import {
   type Device,
   EditorBindings,
   editFile,
-  readRelay,
+  readServer,
   shareFiles,
-  useTestRelay,
-  waitForRelay,
+  useTestServer,
+  waitForServer,
   waitUntil,
 } from "./devices";
 import { MarkdownView, editorInfoField } from "./fake-obsidian";
 
-useTestRelay();
+useTestServer();
 
 /** An editor without a DOM. It runs the plugin that copies typed text to the note doc, as a real EditorView does. */
 class FakeEditorView {
@@ -56,18 +56,18 @@ test("typing in a note with Windows line endings changes the same place in the s
   editorView.dispatch({ changes: { from: editorView.state.doc.length - 4, insert: "the " } });
 
   expect(editorView.state.doc.toString()).toBe("one\r\ntwo\r\nthree\r\nthe four");
-  await waitUntil(() => readRelay()["Plan.md"] !== "one\r\ntwo\r\nthree\r\nfour");
-  expect(readRelay()).toEqual({ "Plan.md": "one\r\ntwo\r\nthree\r\nthe four" });
+  await waitUntil(() => readServer()["Plan.md"] !== "one\r\ntwo\r\nthree\r\nfour");
+  expect(readServer()).toEqual({ "Plan.md": "one\r\ntwo\r\nthree\r\nthe four" });
 });
 
-test("text that was typed before the note is bound stays in the editor and reaches the relay when Obsidian saves it", async () => {
+test("text that was typed before the note is bound stays in the editor and reaches the server when Obsidian saves it", async () => {
   const device = await shareFiles({ "Today.md": "Morning" });
   const typedText = "Morning\nA thought";
 
   const { editorView, editorBindings } = openEditor(device, "Today.md", typedText);
   expect(editorView.state.doc.toString()).toBe(typedText);
   await editFile(device, "Today.md", typedText);
-  await waitForRelay({ "Today.md": typedText });
+  await waitForServer({ "Today.md": typedText });
   editorBindings.refresh();
 
   expect(editorView.state.doc.toString()).toBe(typedText);
@@ -92,5 +92,5 @@ test("a note in reading view keeps syncing through its file", async () => {
 
   await editFile(device, "Plan.md", "First and second");
 
-  await waitForRelay({ "Plan.md": "First and second" });
+  await waitForServer({ "Plan.md": "First and second" });
 });

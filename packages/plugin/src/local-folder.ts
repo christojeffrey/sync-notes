@@ -1,5 +1,5 @@
 import { type App, TFile, type TAbstractFile, TFolder, normalizePath } from "obsidian";
-import { findFreeConflictPath, isNotePath } from "@obsidian-collab/protocol";
+import { findFreeConflictPath, isNotePath } from "@sync-notes/protocol";
 import { hashBytes } from "./blob-transfer";
 
 const TRASH_FOLDER_PATH = ".trash";

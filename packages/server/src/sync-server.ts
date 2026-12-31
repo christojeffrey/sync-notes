@@ -7,8 +7,8 @@ import {
   type DeviceHello,
   MAX_FRAME_BYTES,
   type PasswordProof,
-  RELAY_ANSWER,
-  RELAY_CHECK_PATH,
+  SERVER_ANSWER,
+  SERVER_CHECK_PATH,
   SYNC_SUBPROTOCOL,
   WRONG_PASSWORD_CLOSE_CODE,
   applySyncFrame,
@@ -18,7 +18,7 @@ import {
   encodeSyncStep1Frame,
   makeNonce,
   provePassword,
-} from "@obsidian-collab/protocol";
+} from "@sync-notes/protocol";
 import { BlobStore, isBlobHash } from "./blob-store";
 import { DocUpdateStore } from "./doc-update-store";
 import { ServerIdentity } from "./server-identity";
@@ -290,8 +290,8 @@ export function startSyncServer({ port, password, database, blobFolderPath }: Sy
   }
 
   function answerPageRequest(request: Request, pathname: string): Response {
-    if (pathname === RELAY_CHECK_PATH) {
-      return new Response(RELAY_ANSWER);
+    if (pathname === SERVER_CHECK_PATH) {
+      return new Response(SERVER_ANSWER);
     }
     if (pathname === "/") {
       return new Response(renderSetupPage(new URL(request.url).host), { headers: { "Content-Type": "text/html; charset=utf-8" } });

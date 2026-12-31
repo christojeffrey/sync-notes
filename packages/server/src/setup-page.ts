@@ -1,12 +1,12 @@
-import { SETUP_LINK_ACTION } from "@obsidian-collab/protocol";
+import { SETUP_LINK_ACTION } from "@sync-notes/protocol";
 
 /**
- * Obsidian on a phone cannot ask Tailscale for the relay, so the person opens this page there once.
+ * Obsidian on a phone cannot ask Tailscale for the server, so the person opens this page there once.
  * The plugin accepts the link only for a Tailscale name, so at another address the page shows the address.
  */
-export function renderSetupPage(relayHost: string): string {
-  const isTailscaleName = new URL(`http://${relayHost}`).hostname.endsWith(".ts.net");
-  const setupLink = `obsidian://${SETUP_LINK_ACTION}?relay=${encodeURIComponent(`ws://${relayHost}`)}`;
+export function renderSetupPage(serverHost: string): string {
+  const isTailscaleName = new URL(`http://${serverHost}`).hostname.endsWith(".ts.net");
+  const setupLink = `obsidian://${SETUP_LINK_ACTION}?relay=${encodeURIComponent(`ws://${serverHost}`)}`;
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -23,7 +23,7 @@ a { display: block; margin: 32px 0; padding: 14px; border-radius: 8px; backgroun
 <body>
 <h1>Sync this device</h1>
 <p>Install the Sync Notes plugin in Obsidian first.</p>
-${isTailscaleName ? `<a href="${setupLink}">Set up in Obsidian</a>` : `<p>Then add this address in its settings: ${Bun.escapeHTML(relayHost)}</p>`}
+${isTailscaleName ? `<a href="${setupLink}">Set up in Obsidian</a>` : `<p>Then add this address in its settings: ${Bun.escapeHTML(serverHost)}</p>`}
 </body>
 </html>
 `;

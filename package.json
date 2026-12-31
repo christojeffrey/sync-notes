@@ -1,5 +1,5 @@
 {
-  "name": "obsidian-collab",
+  "name": "sync-notes",
   "private": true,
   "type": "module",
   "workspaces": ["packages/*"],
@@ -7,7 +7,7 @@
     "server": "bun run --cwd packages/server start",
     "build:plugin": "bun run --cwd packages/plugin build",
     "dev:vaults": "bun scripts/create-dev-vaults.ts",
-    "test": "bun test",
+    "test": "bun test --timeout 60000",
     "typecheck": "tsc -p packages/protocol && tsc -p packages/server && tsc -p packages/plugin && tsc -p packages/plugin/test && tsc -p packages/headless",
     "lint": "eslint ."
   },

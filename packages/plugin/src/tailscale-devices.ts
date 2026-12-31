@@ -1,4 +1,4 @@
-import { RELAY_PORT } from "@obsidian-collab/protocol";
+import { SERVER_PORT } from "@sync-notes/protocol";
 
 const TAILSCALE_TIMEOUT_MILLIS = 5000;
 
@@ -13,11 +13,11 @@ const TAILSCALE_PROGRAMS = [
 type TailscaleDevice = { DNSName: string; UserID: number; Online: boolean };
 export type TailscaleStatus = { Self: TailscaleDevice; Peer: Record<string, TailscaleDevice> | null };
 
-/** Lists where a relay can be: the other online Tailscale devices of the same account. Throws when Tailscale does not run on this computer. */
+/** Lists where a server can be: the other online Tailscale devices of the same account. Throws when Tailscale does not run on this computer. */
 export async function listOwnDeviceHosts(readStatus: () => Promise<TailscaleStatus> = readTailscaleStatus): Promise<string[]> {
   const status = await readStatus();
   const ownDevices = Object.values(status.Peer ?? {}).filter(({ Online, UserID }) => Online && UserID === status.Self.UserID);
-  return ownDevices.map(({ DNSName }) => `${DNSName.replace(/\.$/, "")}:${RELAY_PORT}`);
+  return ownDevices.map(({ DNSName }) => `${DNSName.replace(/\.$/, "")}:${SERVER_PORT}`);
 }
 
 async function readTailscaleStatus(): Promise<TailscaleStatus> {

@@ -1,4 +1,4 @@
-import { type DeviceCredentials, DeviceHandshake, type HandshakeResult, RELAY_PORT, SYNC_SUBPROTOCOL, WRONG_PASSWORD_CLOSE_CODE } from "@obsidian-collab/protocol";
+import { type DeviceCredentials, DeviceHandshake, type HandshakeResult, SERVER_PORT, SYNC_SUBPROTOCOL, WRONG_PASSWORD_CLOSE_CODE } from "@sync-notes/protocol";
 
 const CHECK_TIMEOUT_MILLIS = 8000;
 
@@ -15,7 +15,7 @@ export function readServerAddress(address: string): string | null {
     return null;
   }
   const hasPort = port !== "" || hasProtocol;
-  return `${protocol}//${host}${hasPort ? "" : `:${RELAY_PORT}`}`;
+  return `${protocol}//${host}${hasPort ? "" : `:${SERVER_PORT}`}`;
 }
 
 /** The short form that the settings show: "raspberrypi" for "ws://raspberrypi.example.ts.net:8787". */
@@ -25,7 +25,7 @@ export function describeServerAddress(serverUrl: string): string {
     return serverUrl;
   }
   const shortName = hostname.endsWith(".ts.net") ? hostname.split(".")[0]! : hostname;
-  return port === String(RELAY_PORT) ? shortName : host;
+  return port === String(SERVER_PORT) ? shortName : host;
 }
 
 export type ServerCheckResult = HandshakeResult | { kind: "wrongPassword" } | { kind: "noAnswer" };

@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
-import { describeServerAddress } from "@obsidian-collab/plugin/src/server-address";
+import { describeServerAddress } from "@sync-notes/plugin/src/server-address";
 import { keepRunningAfterLogout, readServiceState, refuseWithoutSystemd, removeServiceFile, stopService, turnOffService, turnOnService } from "./background-service";
 import { CommandError } from "./command-error";
 import { type FoundServers, type ServerChoice, checkServerUrls, chooseSyncStart, findServers, readServerAddresses } from "./server-choice";

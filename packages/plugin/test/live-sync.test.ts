@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import {
-  addRelayPath,
+  addServerPath,
   closeApp,
   editFile,
   joinDevice,
@@ -8,20 +8,20 @@ import {
   makeNotes,
   moveFile,
   readDevice,
-  readRelay,
+  readServer,
   readTrash,
   removeFile,
-  restartRelay,
+  restartServer,
   shareFiles,
   startSync,
-  useTestRelay,
+  useTestServer,
   waitForAll,
   waitForDevice,
-  waitForRelay,
+  waitForServer,
   waitUntil,
 } from "./devices";
 
-useTestRelay();
+useTestServer();
 
 test("a change of the file in one place keeps the typing of another device that is not on disk yet", async () => {
   const laptop = await shareFiles({ "Plan.md": "title\n- [ ] task\nend" });
@@ -32,7 +32,7 @@ test("a change of the file in one place keeps the typing of another device that 
 
   await editFile(phone, "Plan.md", "title\n- [x] task\nend");
 
-  await waitForRelay({ "Plan.md": "title\n- [x] task\nend typed on the laptop" });
+  await waitForServer({ "Plan.md": "title\n- [x] task\nend typed on the laptop" });
   await waitForDevice(phone, { "Plan.md": "title\n- [x] task\nend typed on the laptop" });
 });
 
@@ -47,7 +47,7 @@ test("a change of the file at the place where another device types keeps both te
 
   const notes = { "Plan.md": "word laptop", "Plan (conflict).md": "word phone" };
   await waitForDevice(phone, notes);
-  await waitForRelay(notes);
+  await waitForServer(notes);
 });
 
 test("slow reads of the file do not take back what another device typed since", async () => {
@@ -61,7 +61,7 @@ test("slow reads of the file do not take back what another device typed since", 
     await Bun.sleep(350);
   }
 
-  await waitForRelay({ "Plan.md": "01234" });
+  await waitForServer({ "Plan.md": "01234" });
   await waitForDevice(phone, { "Plan.md": "01234" });
 });
 
@@ -96,7 +96,7 @@ test("a note created while the app starts is not overwritten by another device's
   const phone = await joinDevice();
   await closeApp(phone);
   await laptop.vault.create("Today.md", "From the laptop");
-  await waitUntil(() => readRelay()["Today.md"] !== undefined);
+  await waitUntil(() => readServer()["Today.md"] !== undefined);
   phone.vault.readDelayMillis = 15;
   startSync(phone);
   await Bun.sleep(60);
@@ -105,10 +105,10 @@ test("a note created while the app starts is not overwritten by another device's
 
   await waitUntil(() => phone.vault.contents.size === 12);
   expect(Object.values(readDevice(phone))).toEqual(expect.arrayContaining(["From the laptop", "From the phone"]));
-  await waitForAll([laptop, phone], readRelay());
+  await waitForAll([laptop, phone], readServer());
 });
 
-test("an edit that is saved while the app starts reaches the relay", async () => {
+test("an edit that is saved while the app starts reaches the server", async () => {
   const notes = { "Today.md": "Morning", ...makeNotes(10) };
   const laptop = await shareFiles(notes);
   await closeApp(laptop);
@@ -136,7 +136,7 @@ test("a name that this device refuses holds back only that note, shows as failed
   startSync(phone);
 
   await waitForDevice(phone, { "B.md": "a", "Plan.md": "First and second", "Z.md": "z" });
-  await waitForRelay({ "B.md": "a", "Why?.md": "First and second", "Z.md": "z" });
+  await waitForServer({ "B.md": "a", "Why?.md": "First and second", "Z.md": "z" });
   expect(readTrash(laptop)).toEqual({});
 });
 
@@ -150,7 +150,7 @@ test("a name that this device refuses does not stop the first sync of the other 
   expect(phone.statuses.at(-1)).toMatchObject({ kind: "filesFailed", failedFileCount: 1 });
 
   phone.vault.refusesSpecialCharacters = false;
-  await restartRelay();
+  await restartServer();
 
   await waitForDevice(phone, notes);
   expect(phone.statuses.at(-1)?.kind).toBe("synced");
@@ -196,11 +196,11 @@ test("two notes that swapped names on another device swap on this device", async
   const phone = await joinDevice();
   await closeApp(phone);
   await moveFile(laptop, "A.md", "Temporary.md");
-  await waitUntil(() => readRelay()["Temporary.md"] === "a");
+  await waitUntil(() => readServer()["Temporary.md"] === "a");
   await moveFile(laptop, "B.md", "A.md");
-  await waitUntil(() => readRelay()["A.md"] === "b");
+  await waitUntil(() => readServer()["A.md"] === "b");
   await moveFile(laptop, "Temporary.md", "B.md");
-  await waitForRelay({ "A.md": "b", "B.md": "a" });
+  await waitForServer({ "A.md": "b", "B.md": "a" });
 
   startSync(phone);
 
@@ -222,8 +222,8 @@ test("the status says synced after a new note, a rename and an edit", async () =
 test("a path of a faulty client that leads out of the shared folder is not written and does not stop the other notes", async () => {
   const laptop = await shareFiles({ "Plan.md": "Plan" });
   const phone = makeDevice();
-  addRelayPath("../Outside.md");
-  addRelayPath(".obsidian/plugins/sync-notes/main.js");
+  addServerPath("../Outside.md");
+  addServerPath(".obsidian/plugins/sync-notes/main.js");
 
   startSync(phone);
 

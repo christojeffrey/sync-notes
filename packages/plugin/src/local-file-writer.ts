@@ -1,4 +1,4 @@
-import { type DiskChange, isNotePath } from "@obsidian-collab/protocol";
+import { type DiskChange, isNotePath } from "@sync-notes/protocol";
 import type { BlobTransfer } from "./blob-transfer";
 import type { LocalChangeSender } from "./local-change-sender";
 import type { LocalFile, LocalFileRecords } from "./local-file-records";

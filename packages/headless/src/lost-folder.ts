@@ -1,4 +1,4 @@
-import { isWholeFolderLost } from "@obsidian-collab/protocol";
+import { isWholeFolderLost } from "@sync-notes/protocol";
 import type { LocalFolder } from "./local-folder";
 import type { SyncedFileStore } from "./synced-file-store";
 

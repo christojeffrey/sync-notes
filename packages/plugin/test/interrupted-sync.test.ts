@@ -8,20 +8,20 @@ import {
   makeNotes,
   moveFile,
   readDevice,
-  readRelay,
+  readServer,
   readTrash,
   removeFile,
   restartKilledApp,
-  restartRelay,
+  restartServer,
   shareFiles,
   startSync,
-  useTestRelay,
+  useTestServer,
   waitForAll,
   waitUntil,
 } from "./devices";
 import { Notice } from "./fake-obsidian";
 
-useTestRelay();
+useTestServer();
 
 const NOTE_COUNT = 40;
 
@@ -156,7 +156,7 @@ test("a first upload that is killed goes on after a restart", async () => {
   const laptop = makeDevice(notes);
   laptop.vault.readDelayMillis = 5;
   startSync(laptop);
-  await waitUntil(() => Object.keys(readRelay()).length >= 10);
+  await waitUntil(() => Object.keys(readServer()).length >= 10);
 
   await restartKilledApp(laptop);
 
@@ -168,7 +168,7 @@ test("a first upload that a second Connect interrupts goes on", async () => {
   const laptop = makeDevice(notes);
   laptop.vault.readDelayMillis = 5;
   startSync(laptop);
-  await waitUntil(() => Object.keys(readRelay()).length >= 10);
+  await waitUntil(() => Object.keys(readServer()).length >= 10);
 
   await closeApp(laptop);
   startSync(laptop);
@@ -181,9 +181,9 @@ test("a first upload that loses its connection goes on after the reconnect", asy
   const laptop = makeDevice(notes);
   laptop.vault.readDelayMillis = 20;
   startSync(laptop);
-  await waitUntil(() => Object.keys(readRelay()).length >= 10);
+  await waitUntil(() => Object.keys(readServer()).length >= 10);
 
-  await restartRelay();
+  await restartServer();
 
   await waitForAll([laptop], notes);
 });

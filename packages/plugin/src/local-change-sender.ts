@@ -10,7 +10,7 @@ import {
   isNotePath,
   isWholeFolderLost,
   renameFile,
-} from "@obsidian-collab/protocol";
+} from "@sync-notes/protocol";
 import { type BlobTransfer, hashBytes } from "./blob-transfer";
 import type { LocalFile, LocalFileRecords } from "./local-file-records";
 import type { LocalFolder } from "./local-folder";
@@ -36,8 +36,8 @@ export type LocalChangeSenderOptions = {
 };
 
 /**
- * Copies what changed in the local folder to the synced docs and the relay. It is the only class that does this for files, so a receive-only device has none.
- * A change waits on disk until the relay has sent its version of the file. Otherwise this device could not tell whether another device changed or deleted it too.
+ * Copies what changed in the local folder to the synced docs and the server. It is the only class that does this for files, so a receive-only device has none.
+ * A change waits on disk until the server has sent its version of the file. Otherwise this device could not tell whether another device changed or deleted it too.
  */
 export class LocalChangeSender {
   private readonly localFolder: LocalFolder;
@@ -45,9 +45,9 @@ export class LocalChangeSender {
   private readonly syncedDocs: SyncedDocs;
   /** The paths of new or changed attachments that wait for an upload, which needs a connection. */
   private readonly waitingUploadPaths = new Set<string>();
-  /** The notes that changed on disk and wait for the relay's version. */
+  /** The notes that changed on disk and wait for the server's version. */
   private readonly waitingNotePaths = new Set<string>();
-  /** The notes that were deleted without a connection and wait for the relay's version. */
+  /** The notes that were deleted without a connection and wait for the server's version. */
   private readonly waitingDeleteIds = new Set<string>();
 
   constructor(private readonly options: LocalChangeSenderOptions) {
@@ -135,7 +135,7 @@ export class LocalChangeSender {
     }
   }
 
-  /** Runs after the relay sent the folder doc. A note whose text it has not sent yet waits. */
+  /** Runs after the server sent the folder doc. A note whose text it has not sent yet waits. */
   async sendDeletes(): Promise<void> {
     this.waitingDeleteIds.clear();
     const isAttachment = (fileId: string) => getAttachmentHashes(this.syncedDocs.folderDoc).has(fileId);
@@ -148,7 +148,7 @@ export class LocalChangeSender {
     }
   }
 
-  /** Sends what waited for the relay's version of this note. */
+  /** Sends what waited for the server's version of this note. */
   async sendWaitingNote(fileId: string): Promise<void> {
     if (!this.syncedDocs.hasFile(fileId)) {
       return;
@@ -235,7 +235,7 @@ export class LocalChangeSender {
     await this.sendFile(conflictPath);
   }
 
-  /** Uploads before it changes the folder doc, so another device never sees a hash that the relay does not have. */
+  /** Uploads before it changes the folder doc, so another device never sees a hash that the server does not have. */
   async uploadAttachment(path: string): Promise<void> {
     const { diskQueue, blobTransfer } = this.options;
     const attachment = await diskQueue.run(() => this.readAttachmentToSend(path));
@@ -246,7 +246,7 @@ export class LocalChangeSender {
     await diskQueue.run(() => this.addUploadedAttachment(path, attachment.hash));
   }
 
-  /** Returns null when the relay needs nothing from this device, for example because the file is already gone. */
+  /** Returns null when the server needs nothing from this device, for example because the file is already gone. */
   private async readAttachmentToSend(path: string): Promise<AttachmentToSend | null> {
     const bytes = await this.localFolder.readBytes(path);
     if (bytes === null) {

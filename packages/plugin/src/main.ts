@@ -1,8 +1,8 @@
 import { Notice, Plugin } from "obsidian";
-import { SETUP_LINK_ACTION } from "@obsidian-collab/protocol";
+import { SETUP_LINK_ACTION } from "@sync-notes/protocol";
 import { EditorBindings } from "./editor-binding";
 import { FolderSync } from "./folder-sync";
-import { readSetupLink } from "./relay-finder";
+import { readSetupLink } from "./server-finder";
 import { DEFAULT_SETTINGS, SyncNotesSettingTab, type SyncNotesSettings, readDeviceName } from "./settings";
 import { type StatusText, describeMissingSetup, describeSyncStatus } from "./status-text";
 
@@ -74,8 +74,8 @@ export default class SyncNotesPlugin extends Plugin {
     this.app.secretStorage.setSecret(PASSWORD_ID, password);
   }
 
-  private showSetupLink(relayUrl: string | undefined): void {
-    const serverUrl = readSetupLink(relayUrl);
+  private showSetupLink(linkedUrl: string | undefined): void {
+    const serverUrl = readSetupLink(linkedUrl);
     if (serverUrl === null) {
       new Notice("Sync Notes: this setup link does not lead to a server on Tailscale.");
       return;

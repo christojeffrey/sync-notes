@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { describeConnectionFailure } from "@obsidian-collab/plugin/src/connection-failure";
+import { describeConnectionFailure } from "@sync-notes/plugin/src/connection-failure";
 import { type ServiceState, readServiceState, toServiceName } from "./background-service";
 import { type ServiceStatus, readServiceStatus } from "./service-status";
 import { type SyncedFolder, listSyncedFolders, toFolderId } from "./synced-folder";

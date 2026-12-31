@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { FOLDER_DOC_NAME, SYNC_SUBPROTOCOL, addFile, encodeDocUpdateFrame } from "@obsidian-collab/protocol";
-import { ServerIdentity } from "@obsidian-collab/server/src/server-identity";
+import { FOLDER_DOC_NAME, SYNC_SUBPROTOCOL, addFile, encodeDocUpdateFrame } from "@sync-notes/protocol";
+import { ServerIdentity } from "@sync-notes/server/src/server-identity";
 import * as Y from "yjs";
 import {
   checkServer,
@@ -12,20 +12,20 @@ import {
   moveToServer,
   PASSWORD,
   readDevice,
-  readRelay,
+  readServer,
   readServerKey,
   removeFile,
   readServerAddress,
   shareFiles,
-  startOtherRelay,
+  startOtherServer,
   startSync,
-  useTestRelay,
+  useTestServer,
   waitForAll,
   waitForDevice,
   waitUntil,
 } from "./devices";
 
-useTestRelay();
+useTestServer();
 
 const UNREACHABLE_URL = "ws://localhost:1";
 
@@ -61,7 +61,7 @@ test("the check of an address says what is wrong with it", async () => {
   const wrongPassword = await checkServer(serverUrl!, { ...credentials, password: "guess" });
   const unreachable = await checkServer(UNREACHABLE_URL, credentials);
   const { serverKey } = accepted as { serverKey: string };
-  const otherServer = await checkServer(startOtherRelay(), { ...credentials, serverKey });
+  const otherServer = await checkServer(startOtherServer(), { ...credentials, serverKey });
 
   expect([accepted, wrongPassword, unreachable, otherServer].map(({ kind }) => kind)).toEqual([
     "accepted",
@@ -75,7 +75,7 @@ test("a device skips an address that does not work and another server's address,
   await shareFiles({ "Plan.md": "First" });
   const [serverUrl] = makeDevice().settings.serverUrls;
   const serverKey = await readServerKey(serverUrl!);
-  const phone = makeDevice({}, { serverUrls: [UNREACHABLE_URL, startOtherRelay(), serverUrl!], serverKey });
+  const phone = makeDevice({}, { serverUrls: [UNREACHABLE_URL, startOtherServer(), serverUrl!], serverKey });
 
   startSync(phone);
 
@@ -88,7 +88,7 @@ test("two vaults on one server do not get each other's notes", async () => {
   const work = await shareFiles({ "Plan.md": "Work plan" });
   const personal = makeDevice({ "Plan.md": "Personal plan" }, { vaultName: "Personal" });
   startSync(personal);
-  await waitUntil(() => readRelay("personal")["Plan.md"] === "Personal plan");
+  await waitUntil(() => readServer("personal")["Plan.md"] === "Personal plan");
 
   await editFile(work, "Plan.md", "New work plan");
   const workPhone = await joinDevice();
@@ -100,7 +100,7 @@ test("two vaults on one server do not get each other's notes", async () => {
 test("a device whose vault name changes to another vault with notes is refused, also when it changes back", async () => {
   const personal = makeDevice({ "Private.md": "Private" }, { vaultName: "Personal" });
   startSync(personal);
-  await waitUntil(() => readRelay("personal")["Private.md"] === "Private");
+  await waitUntil(() => readServer("personal")["Private.md"] === "Private");
   const work = await shareFiles({ "Plan.md": "Work plan" });
 
   await work.folderSync!.stop();
@@ -109,14 +109,14 @@ test("a device whose vault name changes to another vault with notes is refused, 
   await waitUntil(() => work.statuses.at(-1)?.kind === "joinRefused");
 
   expect(readDevice(work)).toEqual({ "Plan.md": "Work plan" });
-  expect(readRelay("personal")).toEqual({ "Private.md": "Private" });
+  expect(readServer("personal")).toEqual({ "Private.md": "Private" });
 
   await work.folderSync!.stop();
   work.settings.vaultName = "test";
   startSync(work);
   await editFile(work, "Plan.md", "New work plan");
-  await waitUntil(() => readRelay()["Plan.md"] === "New work plan");
-  expect(readRelay()).toEqual({ "Plan.md": "New work plan" });
+  await waitUntil(() => readServer()["Plan.md"] === "New work plan");
+  expect(readServer()).toEqual({ "Plan.md": "New work plan" });
 });
 
 test("a device ignores notes that another server sends before it proves who it is", async () => {
@@ -129,20 +129,20 @@ test("a device ignores notes that another server sends before it proves who it i
     websocket: { message: (socket) => void socket.send(encodeDocUpdateFrame(FOLDER_DOC_NAME, Y.encodeStateAsUpdate(folderDoc))) },
   });
   const laptop = await shareFiles({ "Plan.md": "First" });
-  const relayUrl = laptop.settings.serverUrls[0]!;
+  const serverUrl = laptop.settings.serverUrls[0]!;
   await laptop.folderSync!.stop();
-  laptop.settings.serverUrls = [`ws://localhost:${stranger.port}`, relayUrl];
+  laptop.settings.serverUrls = [`ws://localhost:${stranger.port}`, serverUrl];
   laptop.statuses.length = 0;
 
   startSync(laptop);
   await waitUntil(() => laptop.statuses.some(({ kind }) => kind === "synced"), 8000);
 
-  expect(readRelay()).toEqual({ "Plan.md": "First" });
+  expect(readServer()).toEqual({ "Plan.md": "First" });
   await stranger.stop(true);
 }, 15000);
 
 test("a device that moves to another server with other notes is refused, until its vault is empty", async () => {
-  const otherUrl = startOtherRelay();
+  const otherUrl = startOtherServer();
   const stranger = makeDevice({ "Plan.md": "Other plan" }, { serverUrls: [otherUrl] });
   startSync(stranger);
   await waitUntil(() => stranger.statuses.at(-1)?.kind === "synced");
@@ -162,7 +162,7 @@ test("a device that moves to another server with other notes is refused, until i
   await moveToServer(laptop, otherUrl);
   await waitForDevice(laptop, { "Plan.md": "Other plan" });
   await waitForDevice(stranger, { "Plan.md": "Other plan" });
-  expect(readRelay()).toEqual({ "Plan.md": "My plan", "Private.md": "Private" });
+  expect(readServer()).toEqual({ "Plan.md": "My plan", "Private.md": "Private" });
 }, 15000);
 
 test("devices that share notes move to a new empty server one after the other without conflicts", async () => {
@@ -171,7 +171,7 @@ test("devices that share notes move to a new empty server one after the other wi
   const ownUrl = laptop.settings.serverUrls[0]!;
   await moveToServer(laptop, ownUrl);
   await moveToServer(phone, ownUrl);
-  const newUrl = startOtherRelay();
+  const newUrl = startOtherServer();
 
   await moveToServer(laptop, newUrl);
   await waitUntil(() => laptop.statuses.at(-1)?.kind === "synced");

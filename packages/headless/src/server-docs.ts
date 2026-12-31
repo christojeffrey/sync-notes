@@ -1,6 +1,6 @@
 import * as Y from "yjs";
-import { type DeviceCredentials, FOLDER_DOC_NAME, getAttachmentHashes, getFilePaths, isNotePath } from "@obsidian-collab/protocol";
-import { type ConnectionStatus, SyncConnection, type SyncConnectionEvents } from "@obsidian-collab/plugin/src/sync-connection";
+import { type DeviceCredentials, FOLDER_DOC_NAME, getAttachmentHashes, getFilePaths, isNotePath } from "@sync-notes/protocol";
+import { type ConnectionStatus, SyncConnection, type SyncConnectionEvents } from "@sync-notes/plugin/src/sync-connection";
 import { isSyncablePath } from "./local-folder";
 import type { BlobClient } from "./blob-client";
 import type { ProblemLog } from "./problem-log";
@@ -8,7 +8,7 @@ import type { SyncedFileStore } from "./synced-file-store";
 
 const ANSWER_TIMEOUT_MILLIS = 30_000;
 
-export type RelayDocsOptions = {
+export type ServerDocsOptions = {
   serverUrls: string[];
   credentials: DeviceCredentials;
   isDownloadOnly: boolean;
@@ -18,26 +18,26 @@ export type RelayDocsOptions = {
   log: (message: string) => void;
 };
 
-/** The folder doc and the note docs of the relay, with what this device knows about how current they are. */
-export class RelayDocs {
+/** The folder doc and the note docs of the server, with what this device knows about how current they are. */
+export class ServerDocs {
   readonly folderDoc = new Y.Doc();
   private readonly noteDocs = new Map<string, Y.Doc>();
   private readonly connection: SyncConnection;
-  /** The docs whose state the relay has sent since this device connected. */
+  /** The docs whose state the server has sent since this device connected. */
   private readonly receivedDocNames = new Set<string>();
   /** The notes whose doc may differ from the file on disk. */
   private readonly changedNoteIds = new Set<string>();
   private isFolderStateSaved = false;
-  /** When this device last asked the relay for each note. */
+  /** When this device last asked the server for each note. */
   private readonly requestMillisByNoteId = new Map<string, number>();
   /** Keeps the reason of the last failure while this device tries again. */
   connectionStatus: ConnectionStatus | null = null;
   /** Null while this device is not connected. */
   connectionId: string | null = null;
-  /** Called when the next pass may have work from the relay. */
+  /** Called when the next pass may have work from the server. */
   onDocChange: () => void = () => {};
 
-  constructor(private readonly options: RelayDocsOptions) {
+  constructor(private readonly options: ServerDocsOptions) {
     const direction = options.isDownloadOnly ? "receive" : "sendAndReceive";
     const events: SyncConnectionEvents = {
       onDocSynced: (docName) => {
@@ -181,7 +181,7 @@ export class RelayDocs {
     }
   }
 
-  /** The relay does not answer for a note that is damaged in its database. */
+  /** The server does not answer for a note that is damaged in its database. */
   logUnansweredNotes(): void {
     const filePaths = this.listFilePaths();
     for (const [fileId, requestMillis] of this.requestMillisByNoteId) {

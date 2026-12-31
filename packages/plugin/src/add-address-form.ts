@@ -1,6 +1,6 @@
 import { Platform, Setting, type TextComponent } from "obsidian";
 import type SyncNotesPlugin from "./main";
-import { findRelayUrls } from "./relay-finder";
+import { findServerUrls } from "./server-finder";
 import { type ServerCheckResult, checkServer, describeServerAddress, readServerAddress } from "./server-address";
 
 /** Asks for an address, and adds it only when the server at that address accepts the password. */
@@ -63,7 +63,7 @@ export class AddAddressForm {
   }
 
   private async findServers(): Promise<void> {
-    this.foundServerUrls = await findRelayUrls().catch(() => []);
+    this.foundServerUrls = await findServerUrls().catch(() => []);
   }
 
   private async addAddress(): Promise<void> {

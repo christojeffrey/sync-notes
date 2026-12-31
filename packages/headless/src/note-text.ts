@@ -1,5 +1,5 @@
 import * as Y from "yjs";
-import { getNoteText } from "@obsidian-collab/protocol";
+import { getNoteText } from "@sync-notes/protocol";
 import { hashBytes } from "./blob-client";
 
 /** The hash of a file with no content. */
