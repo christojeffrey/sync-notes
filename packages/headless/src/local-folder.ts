@@ -211,11 +211,6 @@ export class LocalFolder {
   }
 }
 
-/** False for a dot path, which each device keeps for itself, and for a path that could leave the folder. */
-export function isSyncablePath(relativePath: string): boolean {
-  return relativePath.split("/").every((pathPart) => pathPart !== "" && !pathPart.startsWith("."));
-}
-
 export function isSameStamp(first: FileStamp, second: FileStamp): boolean {
   return first.inode === second.inode && first.modifiedMillis === second.modifiedMillis && first.size === second.size;
 }

@@ -92,11 +92,11 @@ test("text typed offline wins over a delete when Obsidian never saved it and the
   await waitForAll([laptop, phone], { "Plan.md": "First and second", "Keep.md": "Keep" });
 });
 
-for (const isReceiveOnly of [false, true]) {
-  const deviceName = isReceiveOnly ? "receive-only device" : "device";
+for (const isDownloadOnly of [false, true]) {
+  const deviceName = isDownloadOnly ? "download-only device" : "device";
   test(`a ${deviceName} that closed before it wrote the edit of another device follows a later delete`, async () => {
     const laptop = await shareFiles({ "Plan.md": "First", "Keep.md": "Keep" });
-    const phone = await joinDevice({ isReceiveOnly });
+    const phone = await joinDevice({ isDownloadOnly });
     await editFile(laptop, "Plan.md", "First and second");
     await closeBeforeWrite(phone, "First and second");
     startSync(phone);

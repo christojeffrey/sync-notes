@@ -36,7 +36,7 @@ export type LocalChangeSenderOptions = {
 };
 
 /**
- * Copies what changed in the local folder to the synced docs and the server. It is the only class that does this for files, so a receive-only device has none.
+ * Copies what changed in the local folder to the synced docs and the server. It is the only class that does this for files, so a download-only device has none.
  * A change waits on disk until the server has sent its version of the file. Otherwise this device could not tell whether another device changed or deleted it too.
  */
 export class LocalChangeSender {

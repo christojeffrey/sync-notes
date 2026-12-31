@@ -1,8 +1,8 @@
-import { type DeviceCredentials, renamePathCollisions } from "@sync-notes/protocol";
+import { type DeviceCredentials, isSyncablePath, renamePathCollisions } from "@sync-notes/protocol";
 import type { BlobClient } from "./blob-client";
 import { LocalChangeSender } from "./local-change-sender";
 import { areSyncedFilesGone } from "./lost-folder";
-import { type LocalFolder, isSameStamp, isSyncablePath } from "./local-folder";
+import { type LocalFolder, isSameStamp } from "./local-folder";
 import { ProblemLog } from "./problem-log";
 import { ServerDocs } from "./server-docs";
 import { RemoteChangeApplier } from "./remote-change-applier";

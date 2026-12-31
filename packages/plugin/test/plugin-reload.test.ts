@@ -57,3 +57,17 @@ test("an address from an older version, which has no server key, is not used", a
   plugin.onunload();
   await window.syncNotesStop;
 });
+
+test("a device that was set to download only before the setting had its present name stays download-only", async () => {
+  const phone = makeDevice({ "Phone.md": "Only on the phone" });
+  const oldSettings: Record<string, unknown> = { ...phone.settings, isReceiveOnly: true };
+  delete oldSettings.isDownloadOnly;
+  const plugin = new SyncNotesPlugin(makeApp(phone), manifest);
+  plugin.loadData = async () => oldSettings;
+
+  await plugin.onload();
+
+  expect(plugin.settings.isDownloadOnly).toBe(true);
+  plugin.onunload();
+  await window.syncNotesStop;
+});

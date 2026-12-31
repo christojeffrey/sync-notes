@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
-import { type DeviceCredentials, SERVER_ANSWER, SERVER_CHECK_PATH, SERVER_PORT, toVaultId } from "@sync-notes/protocol";
+import { type DeviceCredentials, SERVER_PORT, describeCount, findServerUrlsAmong, toVaultId } from "@sync-notes/protocol";
 import { checkServer, describeServerAddress, readServerAddress } from "@sync-notes/plugin/src/server-address";
 import { ServerFileIds } from "@sync-notes/plugin/src/server-file-ids";
 import { listOwnDeviceHosts } from "@sync-notes/plugin/src/tailscale-devices";
@@ -29,7 +29,10 @@ export type FoundServers = { localUrls: string[]; tailscaleUrls: string[] };
 /** Looks on this computer and on the other Tailscale devices of the same account. */
 export async function findServers(): Promise<FoundServers> {
   const tailscaleHosts = await listOwnDeviceHosts(() => Bun.$`tailscale status --json`.quiet().json()).catch(() => []);
-  const [localUrls, tailscaleUrls] = await Promise.all([findServerUrls([`localhost:${SERVER_PORT}`]), findServerUrls(tailscaleHosts)]);
+  const [localUrls, tailscaleUrls] = await Promise.all([
+    findServerUrlsAmong([`localhost:${SERVER_PORT}`], readPage),
+    findServerUrlsAmong(tailscaleHosts, readPage),
+  ]);
   return { localUrls, tailscaleUrls };
 }
 
@@ -97,7 +100,7 @@ export async function chooseSyncStart(syncedFolder: SyncedFolder, previousFolder
     return "startAgain";
   }
   terminal.print();
-  terminal.print(`The server already has ${countFiles(serverFileIds.size)} for "${syncedFolder.vaultName}", and this folder has ${countFiles(localFileCount)}.`);
+  terminal.print(`The server already has ${describeCount(serverFileIds.size, "file")} for "${syncedFolder.vaultName}", and this folder has ${describeCount(localFileCount, "file")}.`);
   terminal.print("When you combine them, a file that differs is kept twice.");
   return (await terminal.confirm("Combine them?")) ? "startAgain" : null;
 }
@@ -124,20 +127,7 @@ function listSyncedFileIds(folderPath: string): string[] {
   return fileIds;
 }
 
-async function findServerUrls(hosts: string[]): Promise<string[]> {
-  const areServers = await Promise.all(hosts.map(isServer));
-  return hosts.filter((_host, index) => areServers[index]).map((host) => `ws://${host}`);
-}
-
-async function isServer(host: string): Promise<boolean> {
-  try {
-    const response = await fetch(`http://${host}${SERVER_CHECK_PATH}`, { signal: AbortSignal.timeout(SEARCH_TIMEOUT_MILLIS) });
-    return (await response.text()) === SERVER_ANSWER;
-  } catch {
-    return false;
-  }
-}
-
-function countFiles(fileCount: number): string {
-  return fileCount === 1 ? "1 file" : `${fileCount} files`;
+async function readPage(url: string): Promise<string> {
+  const response = await fetch(url, { signal: AbortSignal.timeout(SEARCH_TIMEOUT_MILLIS) });
+  return response.text();
 }

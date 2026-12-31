@@ -15,6 +15,14 @@ export function isNotePath(path: string): boolean {
   return path.endsWith(".md");
 }
 
+/**
+ * False for a dot path and for a path that could leave the shared folder: .obsidian holds the settings of one device,
+ * .trash holds deleted files, and ".." is the parent folder.
+ */
+export function isSyncablePath(path: string): boolean {
+  return path.split("/").every((pathPart) => pathPart !== "" && !pathPart.startsWith("."));
+}
+
 export function findFileId(folderDoc: Y.Doc, path: string): string | undefined {
   for (const [fileId, filePath] of getFilePaths(folderDoc)) {
     if (filePath === path) {

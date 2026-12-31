@@ -3,7 +3,7 @@ import { SETUP_LINK_ACTION } from "@sync-notes/protocol";
 import { EditorBindings } from "./editor-binding";
 import { FolderSync } from "./folder-sync";
 import { readSetupLink } from "./server-finder";
-import { DEFAULT_SETTINGS, SyncNotesSettingTab, type SyncNotesSettings, readDeviceName } from "./settings";
+import { DEFAULT_SETTINGS, SyncNotesSettingTab, type SyncNotesSettings, readDeviceName, readSavedSettings } from "./settings";
 import { type StatusText, describeMissingSetup, describeSyncStatus } from "./status-text";
 
 const PASSWORD_ID = "sync-notes-password";
@@ -21,7 +21,7 @@ export default class SyncNotesPlugin extends Plugin {
   onStatusChange: () => void = () => {};
 
   async onload(): Promise<void> {
-    this.settings = { ...DEFAULT_SETTINGS, ...((await this.loadData()) as Partial<SyncNotesSettings> | null) };
+    this.settings = readSavedSettings(await this.loadData());
     if (this.settings.serverKey === null) {
       // Only the form for a new address saves the key. An address from an older version has none, and any server could answer there.
       this.settings.serverUrls = [];

@@ -8,9 +8,9 @@ import {
   getFilePaths,
   getNoteText,
   isNotePath,
+  isSyncablePath,
   refuseTooLargeNote,
 } from "@sync-notes/protocol";
-import { isSyncablePath } from "./local-folder";
 import type { SyncConnection } from "./sync-connection";
 
 type NoteDoc = {

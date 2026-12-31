@@ -48,8 +48,8 @@ type DocProgress = {
   hasUnsentUpdate: boolean;
 };
 
-/** With "receive" the server gets no doc update from this device, not even one from an earlier session. */
-export type SyncDirection = "sendAndReceive" | "receive";
+/** With "downloadOnly" the server gets no doc update from this device, not even one from an earlier session. */
+export type SyncDirection = "sendAndReceive" | "downloadOnly";
 
 /** One WebSocket to the server that carries every doc of the shared folder. */
 export class SyncConnection {
@@ -153,7 +153,7 @@ export class SyncConnection {
 
   addDoc(docName: string, doc: Y.Doc): void {
     const sendUpdate = (update: Uint8Array, origin: unknown) => {
-      if (origin !== this && this.direction !== "receive") {
+      if (origin !== this && this.direction !== "downloadOnly") {
         this.progressByDocName.get(docName)?.unansweredRequests.forEach((request) => (request.canProveEdits = false));
         this.sendUpdate(docName, encodeDocUpdateFrame(docName, update));
       }
@@ -221,7 +221,7 @@ export class SyncConnection {
     const { reply, isSyncStep2, error } = applySyncFrame(frame, doc, this);
     const hasServerEveryEdit = isSyncStep2 && this.finishRequest(frame.docName);
     // The only reply is the state that the server misses.
-    if (reply !== null && this.direction !== "receive") {
+    if (reply !== null && this.direction !== "downloadOnly") {
       this.sendUpdate(frame.docName, reply);
     }
     if (error !== null) {
@@ -250,7 +250,7 @@ export class SyncConnection {
       return false;
     }
     progress.hasFirstAnswer = true;
-    return this.direction !== "receive" && request.canProveEdits && !progress.hasUnsentUpdate;
+    return this.direction !== "downloadOnly" && request.canProveEdits && !progress.hasUnsentUpdate;
   }
 
   private sendUpdate(docName: string, frame: Uint8Array): void {

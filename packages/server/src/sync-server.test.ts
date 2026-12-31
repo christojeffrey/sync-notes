@@ -224,6 +224,28 @@ test("an attachment uploaded by one device downloads with the same bytes on anot
   expect(new Uint8Array(await downloadResponse.arrayBuffer())).toEqual(imageBytes);
 });
 
+test("an attachment upload that pauses for longer than ten seconds still arrives", async () => {
+  const port = startServer();
+  const { blobToken } = await connectDevice(port, PASSWORD).whenAccepted;
+  const imageBytes = new Uint8Array(1000).fill(7);
+  const hash = hashBytes(imageBytes);
+  const requestHead = [`PUT /blobs/${hash} HTTP/1.1`, "Host: localhost", `Authorization: Bearer ${blobToken}`, "Content-Length: 1000", "", ""];
+  const connection = connect(port, "localhost");
+  const whenAnswered = new Promise<string>((resolve) => {
+    connection.on("data", (answer) => resolve(answer.toString()));
+    connection.on("close", () => resolve("closed without an answer"));
+  });
+
+  connection.write(requestHead.join("\r\n"));
+  connection.write(imageBytes.subarray(0, 500));
+  await Bun.sleep(16_000);
+  connection.write(imageBytes.subarray(500));
+  const answer = await whenAnswered;
+  connection.destroy();
+
+  expect(answer).toStartWith("HTTP/1.1 204");
+}, 30_000);
+
 test("an attachment upload with a wrong token is refused and stores nothing", async () => {
   const port = startServer();
   const { blobToken } = await connectDevice(port, PASSWORD).whenAccepted;

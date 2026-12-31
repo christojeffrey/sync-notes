@@ -54,7 +54,7 @@ export class FolderSync {
   private readonly syncedDocs: SyncedDocs;
   private readonly localFolder: LocalFolder;
   private readonly localFileRecords: LocalFileRecords;
-  /** Null on a receive-only device. */
+  /** Null on a download-only device. */
   private readonly localChangeSender: LocalChangeSender | null;
   private readonly localFileWriter: LocalFileWriter;
   /** Every read and write of the vault runs here, so none of them sees a half-finished change of another. */
@@ -81,7 +81,7 @@ export class FolderSync {
     this.app = options.app;
     // The settings tab changes its object on each keystroke, also when the person never clicks Connect.
     this.settings = { ...options.settings };
-    const { serverUrls, serverKey, vaultName, folderPath, isReceiveOnly } = this.settings;
+    const { serverUrls, serverKey, vaultName, folderPath, isDownloadOnly } = this.settings;
     const credentials = { vaultName, password: options.password, serverKey };
     this.serverFileIds = new ServerFileIds(serverUrls, credentials, (status) => this.applyConnectionStatus(status));
     this.connection = new SyncConnection(
@@ -91,7 +91,7 @@ export class FolderSync {
         onDocSynced: (docName, hasServerEveryEdit) => this.applyServerState(docName, hasServerEveryEdit),
         onStatusChange: (status) => this.applyConnectionStatus(status),
       },
-      isReceiveOnly ? "receive" : "sendAndReceive",
+      isDownloadOnly ? "downloadOnly" : "sendAndReceive",
     );
     this.syncedDocs = new SyncedDocs({
       connection: this.connection,
@@ -108,7 +108,7 @@ export class FolderSync {
       diskQueue: this.diskQueue,
       blobTransfer: this.blobTransfer,
     };
-    this.localChangeSender = isReceiveOnly
+    this.localChangeSender = isDownloadOnly
       ? null
       : new LocalChangeSender({
           ...sharedOptions,
@@ -173,7 +173,7 @@ export class FolderSync {
   canOpenInEditor(fileId: string, editorText: string): boolean {
     const savedText = this.localFileRecords.getFile(fileId)?.content;
     const syncedText = this.syncedDocs.getContent(fileId);
-    if (this.settings.isReceiveOnly || savedText === undefined || syncedText === undefined) {
+    if (this.settings.isDownloadOnly || savedText === undefined || syncedText === undefined) {
       return false;
     }
     return [savedText, syncedText].some((text) => toEditorText(text) === editorText);

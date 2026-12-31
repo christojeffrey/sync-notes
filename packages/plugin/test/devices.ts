@@ -94,7 +94,7 @@ export function makeDevice(files: Files = {}, settings: Partial<SyncNotesSetting
   const vault = new FakeVault(crypto.randomUUID());
   vaults.push(vault);
   Object.entries(files).forEach(([path, text]) => vault.putFile(path, toFileContent(path, text)));
-  const defaultSettings = { serverUrls: [`ws://localhost:${server.port}`], deviceName: "Test", folderPath: "", vaultName: VAULT_NAME, serverKey: null, isReceiveOnly: false };
+  const defaultSettings = { serverUrls: [`ws://localhost:${server.port}`], deviceName: "Test", folderPath: "", vaultName: VAULT_NAME, serverKey: null, isDownloadOnly: false };
   return { vault, settings: { ...defaultSettings, ...settings }, password: PASSWORD, folderSync: null, statuses: [] };
 }
 

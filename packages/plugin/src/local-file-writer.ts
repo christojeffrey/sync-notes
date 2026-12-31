@@ -12,7 +12,7 @@ export type LocalFileWriterOptions = {
   syncedDocs: SyncedDocs;
   diskQueue: WorkQueue;
   blobTransfer: BlobTransfer;
-  /** Null on a receive-only device. A file that changed on that device then stays as it is. */
+  /** Null on a download-only device. A file that changed on that device then stays as it is. */
   localChangeSender: LocalChangeSender | null;
   onDownloadWaiting: (fileId: string) => void;
 };

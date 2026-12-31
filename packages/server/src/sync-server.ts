@@ -4,8 +4,10 @@ import type { Server, ServerWebSocket } from "bun";
 import * as awarenessProtocol from "y-protocols/awareness";
 import * as Y from "yjs";
 import {
+  BLOB_PATH_PREFIX,
   type DeviceHello,
   MAX_FRAME_BYTES,
+  MISSING_BLOBS_NAME,
   type PasswordProof,
   SERVER_ANSWER,
   SERVER_CHECK_PATH,
@@ -24,9 +26,9 @@ import { DocUpdateStore } from "./doc-update-store";
 import { ServerIdentity } from "./server-identity";
 import { renderSetupPage } from "./setup-page";
 
-const BLOB_PATH_PREFIX = "/blobs/";
-const MISSING_BLOBS_PATH = "/blobs/missing";
 const HANDSHAKE_TIMEOUT_MILLIS = 5000;
+// An upload over a weak mobile connection can pause for longer than the 10 seconds that Bun allows by default.
+const REQUEST_IDLE_TIMEOUT_SECONDS = 120;
 // An upload can start just before its connection drops, and it must still finish.
 const BLOB_TOKEN_REST_MILLIS = 10 * 60_000;
 
@@ -262,18 +264,18 @@ export function startSyncServer({ port, password, database, blobFolderPath }: Sy
     if (!blobTokens.has(sentToken)) {
       return new Response("Unknown token.", { status: 401 });
     }
-    if (pathname === MISSING_BLOBS_PATH) {
+    const blobName = pathname.slice(BLOB_PATH_PREFIX.length);
+    if (blobName === MISSING_BLOBS_NAME) {
       return answerMissingBlobsRequest(request);
     }
-    const hash = pathname.slice(BLOB_PATH_PREFIX.length);
-    if (!isBlobHash(hash)) {
+    if (!isBlobHash(blobName)) {
       return new Response("A blob path is a lowercase SHA-256 hash.", { status: 400 });
     }
     if (request.method === "GET") {
-      return blobStore.readBlob(hash);
+      return blobStore.readBlob(blobName);
     }
     if (request.method === "PUT") {
-      return blobStore.writeBlob(hash, request);
+      return blobStore.writeBlob(blobName, request);
     }
     return new Response("Use GET or PUT.", { status: 405 });
   }
@@ -301,6 +303,7 @@ export function startSyncServer({ port, password, database, blobFolderPath }: Sy
 
   return Bun.serve<SocketState>({
     port,
+    idleTimeout: REQUEST_IDLE_TIMEOUT_SECONDS,
     async fetch(request, server) {
       const { pathname } = new URL(request.url);
       if (pathname.startsWith(BLOB_PATH_PREFIX)) {
@@ -349,7 +352,6 @@ function sendFrame(socket: SyncSocket, frame: Uint8Array): void {
   }
 }
 
-/** A server that listens on IPv6 sees an IPv4 address as "::ffff:100.64.0.1". */
 /** A doc name never holds a slash, so two vaults cannot get the same doc id. */
 function toDocId(socket: SyncSocket, docName: string): string {
   return `${socket.data.hello!.vaultId}/${docName}`;

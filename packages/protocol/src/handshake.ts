@@ -21,7 +21,7 @@ export type HandshakeResult =
   | { kind: "differentServer" };
 
 const SIGNATURE_ALGORITHM = { name: "ECDSA", hash: "SHA-256" };
-const KEY_ALGORITHM = { name: "ECDSA", namedCurve: "P-256" };
+export const SERVER_KEY_ALGORITHM = { name: "ECDSA", namedCurve: "P-256" };
 
 /** The device's side of the handshake on one connection. */
 export class DeviceHandshake {
@@ -92,7 +92,7 @@ export async function provePassword(password: string, prover: "device" | "server
 }
 
 export function makeServerKeyPair(): Promise<CryptoKeyPair> {
-  return crypto.subtle.generateKey(KEY_ALGORITHM, true, ["sign", "verify"]);
+  return crypto.subtle.generateKey(SERVER_KEY_ALGORITHM, true, ["sign", "verify"]);
 }
 
 export async function signAsServer(privateKey: CryptoKey, deviceNonce: string): Promise<string> {
@@ -105,7 +105,7 @@ export function toBase64(bytes: Uint8Array): string {
 }
 
 async function isSignedByServer(serverKey: string, signature: string, deviceNonce: string): Promise<boolean> {
-  const publicKey = await crypto.subtle.importKey("raw", fromBase64(serverKey), KEY_ALGORITHM, false, ["verify"]);
+  const publicKey = await crypto.subtle.importKey("raw", fromBase64(serverKey), SERVER_KEY_ALGORITHM, false, ["verify"]);
   return crypto.subtle.verify(SIGNATURE_ALGORITHM, publicKey, fromBase64(signature), toBytes(`sync-notes ${deviceNonce}`));
 }
 

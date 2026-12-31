@@ -1,5 +1,5 @@
 import { type App, TFile, type TAbstractFile, TFolder, normalizePath } from "obsidian";
-import { findFreeConflictPath, isNotePath } from "@sync-notes/protocol";
+import { findFreeConflictPath, isNotePath, isSyncablePath } from "@sync-notes/protocol";
 import { hashBytes } from "./blob-transfer";
 
 const TRASH_FOLDER_PATH = ".trash";
@@ -179,11 +179,6 @@ export class LocalFolder {
 /** An empty folder that stays does no harm, and the file that left it is synced. */
 function logKeptFolder(error: unknown): void {
   console.debug("Sync Notes: an empty folder stays", error);
-}
-
-/** .obsidian holds the settings of this device, .trash holds deleted files, and ".." leads out of the shared folder. */
-export function isSyncablePath(path: string): boolean {
-  return !path.split("/").some((pathPart) => pathPart.startsWith("."));
 }
 
 export function listFilesIn(folder: TFolder): TFile[] {

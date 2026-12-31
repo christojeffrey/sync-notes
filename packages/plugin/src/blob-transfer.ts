@@ -1,4 +1,5 @@
 import { requestUrl } from "obsidian";
+import { toBlobUrl } from "@sync-notes/protocol";
 
 export async function hashBytes(bytes: ArrayBuffer): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
@@ -30,9 +31,6 @@ export class BlobTransfer {
   }
 
   private makeRequest(hash: string): { url: string; headers: Record<string, string> } {
-    const blobUrl = new URL(this.serverUrl);
-    blobUrl.protocol = blobUrl.protocol === "wss:" ? "https:" : "http:";
-    blobUrl.pathname = `/blobs/${hash}`;
-    return { url: blobUrl.toString(), headers: { Authorization: `Bearer ${this.blobToken}` } };
+    return { url: toBlobUrl(this.serverUrl, hash), headers: { Authorization: `Bearer ${this.blobToken}` } };
   }
 }

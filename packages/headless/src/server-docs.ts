@@ -1,7 +1,6 @@
 import * as Y from "yjs";
-import { type DeviceCredentials, FOLDER_DOC_NAME, getAttachmentHashes, getFilePaths, isNotePath } from "@sync-notes/protocol";
+import { type DeviceCredentials, FOLDER_DOC_NAME, getAttachmentHashes, getFilePaths, isNotePath, isSyncablePath } from "@sync-notes/protocol";
 import { type ConnectionStatus, SyncConnection, type SyncConnectionEvents } from "@sync-notes/plugin/src/sync-connection";
-import { isSyncablePath } from "./local-folder";
 import type { BlobClient } from "./blob-client";
 import type { ProblemLog } from "./problem-log";
 import type { SyncedFileStore } from "./synced-file-store";
@@ -38,7 +37,7 @@ export class ServerDocs {
   onDocChange: () => void = () => {};
 
   constructor(private readonly options: ServerDocsOptions) {
-    const direction = options.isDownloadOnly ? "receive" : "sendAndReceive";
+    const direction = options.isDownloadOnly ? "downloadOnly" : "sendAndReceive";
     const events: SyncConnectionEvents = {
       onDocSynced: (docName) => {
         this.receivedDocNames.add(docName);
