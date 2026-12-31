@@ -16,11 +16,11 @@ mkdir -p "$units"
 command="$1"
 shift
 [ "$1" = "--now" ] && shift
-id="\${1#sync-notes@}"
+id="\${1#*@}"
 is_running() { [ -f "$units/$id.pid" ] && kill -0 "$(cat "$units/$id.pid")" 2>/dev/null; }
 start() {
   is_running && return
-  line="$(sed -n 's/^ExecStart=//p' "$HOME/.config/systemd/user/sync-notes@.service" | sed "s/%i/$id/")"
+  line="$(sed -n 's/^ExecStart=//p' "$HOME/.config/systemd/user/sync-notes-dev@.service" | sed "s/%i/$id/")"
   (eval "exec $line") > "$units/$id.log" 2>&1 < /dev/null &
   echo $! > "$units/$id.pid"
 }
@@ -80,8 +80,8 @@ test("setup connects the folder, and status, off, on and remove follow it", asyn
   await run(otherFolderPath, ["remove"]);
   expect((await run(homePath, ["status"])).output).toContain("No folder syncs yet.");
   expect(readFileSync(join(folderPath, "Plan.md"), "utf8")).toBe("Second");
-  expect(readdirSync(join(homePath, ".config/sync-notes"))).toEqual([]);
-  expect(existsSync(join(homePath, ".config/systemd/user/sync-notes@.service"))).toBe(false);
+  expect(readdirSync(join(homePath, ".config/sync-notes-dev"))).toEqual([]);
+  expect(existsSync(join(homePath, ".config/systemd/user/sync-notes-dev@.service"))).toBe(false);
 }, COMMAND_TIMEOUT_MILLIS);
 
 test("setup asks again after a wrong password or address, and only this user can read the saved password", async () => {
@@ -94,8 +94,8 @@ test("setup asks again after a wrong password or address, and only this user can
   expect(setup.output).toContain("The password is wrong.");
   expect(setup.output).toContain("✓ projects syncs now");
   expect(setup.output).not.toContain(PASSWORD);
-  const [settingsFile] = readdirSync(join(homePath, ".config/sync-notes"));
-  expect(statSync(join(homePath, ".config/sync-notes", settingsFile!)).mode & 0o777).toBe(0o600);
+  const [settingsFile] = readdirSync(join(homePath, ".config/sync-notes-dev"));
+  expect(statSync(join(homePath, ".config/sync-notes-dev", settingsFile!)).mode & 0o777).toBe(0o600);
 }, COMMAND_TIMEOUT_MILLIS);
 
 test("setup mixes two sets of notes only after a yes, and then loses none", async () => {

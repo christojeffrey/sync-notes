@@ -1,11 +1,12 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { CommandError } from "./command-error";
+import { INSTALL_NAME, RELEASE_VERSION } from "./install-name";
 import { clearServiceStatus } from "./service-status";
 
 const UNIT_FOLDER_PATH = join(homedir(), ".config/systemd/user");
-const UNIT_PATH = join(UNIT_FOLDER_PATH, "sync-notes@.service");
+const UNIT_PATH = join(UNIT_FOLDER_PATH, `${INSTALL_NAME}@.service`);
 
 export type ServiceState = "off" | "running" | "notRunning";
 
@@ -62,7 +63,7 @@ export async function keepRunningAfterLogout(): Promise<boolean> {
 }
 
 export function toServiceName(folderId: string): string {
-  return `sync-notes@${folderId}`;
+  return `${INSTALL_NAME}@${folderId}`;
 }
 
 function readUnit(): string | null {
@@ -78,7 +79,7 @@ function makeUnit(): string {
 Description=Sync Notes folder sync
 
 [Service]
-ExecStart=${quoteForUnit(process.execPath)} ${quoteForUnit(join(import.meta.dir, "service.ts"))} %i
+ExecStart=${findProgram().map(quoteForUnit).join(" ")} run-service %i
 Restart=on-failure
 RestartSec=5
 RestartPreventExitStatus=2
@@ -86,6 +87,17 @@ RestartPreventExitStatus=2
 [Install]
 WantedBy=default.target
 `;
+}
+
+/** The program as the unit file starts it: the installed command, or Bun with the source file. */
+function findProgram(): string[] {
+  if (RELEASE_VERSION === null) {
+    return [process.execPath, join(import.meta.dir, "sync-notes.ts")];
+  }
+  // Homebrew puts each version in its own folder and deletes the old one. The command on the PATH stays.
+  const commandPath = Bun.which("sync-notes");
+  const isThisProgram = commandPath !== null && realpathSync(commandPath) === realpathSync(process.execPath);
+  return [isThisProgram ? commandPath : process.execPath];
 }
 
 function quoteForUnit(path: string): string {

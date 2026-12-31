@@ -2,6 +2,8 @@
 import { parseArgs } from "node:util";
 import { CommandError } from "./command-error";
 import { changeSetting, describeSettings, forgetFolder, setUpFolder, turnOffFolder, turnOnFolder } from "./folder-commands";
+import { RELEASE_VERSION } from "./install-name";
+import { runService } from "./service";
 import { describeAllFolders } from "./status-command";
 import { Terminal } from "./terminal";
 
@@ -12,6 +14,7 @@ const HELP = `Sync a folder with your other devices.
   set       Change one setting
   on, off   Start or stop syncing this folder
   remove    Forget this folder. Your notes stay.
+  version   Show the installed version
 
 Examples:
   cd ~/Documents/notes && sync-notes setup
@@ -39,6 +42,9 @@ async function runCommand(): Promise<void> {
     terminal.print(HELP);
     return;
   }
+  if (command === "run-service" && values.length === 1) {
+    return runService(values[0]!);
+  }
   if (command !== "set" && values.length > 0) {
     throw new CommandError(`sync-notes ${command} takes no "${values[0]}". See all commands:  sync-notes`);
   }
@@ -57,6 +63,8 @@ async function runCommand(): Promise<void> {
       return turnOffFolder(folder, terminal);
     case "remove":
       return forgetFolder(folder, terminal);
+    case "version":
+      return terminal.print(RELEASE_VERSION ?? "Runs from the source code");
     default:
       throw new CommandError(`There is no command "${command}". See all commands:  sync-notes`);
   }

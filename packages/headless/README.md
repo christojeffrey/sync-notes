@@ -1,20 +1,18 @@
 # Sync a folder without Obsidian
 
-`sync-notes` keeps a folder on a Linux computer in sync with your other devices, in the background. It needs [Bun](https://bun.sh) and systemd, which most Linux computers have.
+`sync-notes` keeps a folder on a Linux computer in sync with your other devices, in the background. It needs [Homebrew](https://brew.sh) and systemd, which most Linux computers have.
 
 ## Install
 
-Get this repository on that computer, then run in it:
-
 ```bash
-bun install
+brew tap christojeffrey/sync-notes https://github.com/christojeffrey/sync-notes
 ```
 
 ```bash
-cd packages/headless && bun link
+brew install christojeffrey/sync-notes/sync-notes
 ```
 
-Keep the repository where it is, because the command runs from there. After you move it, run `bun link`, `sync-notes off` and `sync-notes on`. After an update, run `sync-notes off` and `sync-notes on`, because `on` does not restart a sync that already runs.
+To update, run `brew upgrade sync-notes`. Then run `sync-notes off` and `sync-notes on` in each synced folder, because a running sync keeps the old version.
 
 ## Connect a folder
 
