@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import type { App, PluginManifest } from "obsidian";
-import { SyncNotesPlugin, type Device, makeDevice, PASSWORD, readRelay, readServerKey, shareFiles, useTestRelay, waitForAll, waitUntil } from "./devices";
+import { SyncNotesPlugin, type Device, makeDevice, PASSWORD, readServer, readServerKey, shareFiles, useTestServer, waitForAll, waitUntil } from "./devices";
 
-useTestRelay();
+useTestServer();
 
 const manifest: PluginManifest = { id: "sync-notes", name: "Sync Notes", version: "0", minAppVersion: "0", author: "", description: "" };
 
@@ -53,7 +53,21 @@ test("an address from an older version, which has no server key, is not used", a
   await Bun.sleep(300);
 
   expect(plugin.settings.serverUrls).toEqual([]);
-  expect(readRelay()).toEqual({});
+  expect(readServer()).toEqual({});
+  plugin.onunload();
+  await window.syncNotesStop;
+});
+
+test("a device that was set to download only before the setting had its present name stays download-only", async () => {
+  const phone = makeDevice({ "Phone.md": "Only on the phone" });
+  const oldSettings: Record<string, unknown> = { ...phone.settings, isReceiveOnly: true };
+  delete oldSettings.isDownloadOnly;
+  const plugin = new SyncNotesPlugin(makeApp(phone), manifest);
+  plugin.loadData = async () => oldSettings;
+
+  await plugin.onload();
+
+  expect(plugin.settings.isDownloadOnly).toBe(true);
   plugin.onunload();
   await window.syncNotesStop;
 });

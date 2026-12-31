@@ -1,18 +1,18 @@
 /**
- * A device and the relay prove who they are before the first doc, as text messages:
+ * A device and the server prove who they are before the first doc, as text messages:
  * DeviceHello, ServerHello, PasswordProof and Welcome.
  * The password itself is never sent, because a stranger's computer can answer at a home network address.
  */
 export type DeviceHello = { vaultId: string; nonce: string };
 export type ServerHello = { serverKey: string; signature: string; nonce: string };
 export type PasswordProof = { proof: string };
-/** `proof` shows that the relay knows the password too. */
+/** `proof` shows that the server knows the password too. */
 export type Welcome = { blobToken: string; proof: string };
 
 export type DeviceCredentials = {
   vaultName: string;
   password: string;
-  /** The public key of the relay that has the notes, or null to accept any relay. */
+  /** The public key of the server that has the notes, or null to accept any server. */
   serverKey: string | null;
 };
 
@@ -21,7 +21,7 @@ export type HandshakeResult =
   | { kind: "differentServer" };
 
 const SIGNATURE_ALGORITHM = { name: "ECDSA", hash: "SHA-256" };
-const KEY_ALGORITHM = { name: "ECDSA", namedCurve: "P-256" };
+export const SERVER_KEY_ALGORITHM = { name: "ECDSA", namedCurve: "P-256" };
 
 /** The device's side of the handshake on one connection. */
 export class DeviceHandshake {
@@ -83,7 +83,7 @@ export function makeNonce(): string {
   return toBase64(crypto.getRandomValues(new Uint8Array(32)));
 }
 
-/** The proof names the relay's key, so a relay that receives it cannot use it at another relay. */
+/** The proof names the server's key, so a server that receives it cannot use it at another server. */
 export async function provePassword(password: string, prover: "device" | "server", nonce: string, serverKey: string): Promise<string> {
   const hmacAlgorithm = { name: "HMAC", hash: "SHA-256" };
   const passwordKey = await crypto.subtle.importKey("raw", toBytes(password), hmacAlgorithm, false, ["sign"]);
@@ -92,7 +92,7 @@ export async function provePassword(password: string, prover: "device" | "server
 }
 
 export function makeServerKeyPair(): Promise<CryptoKeyPair> {
-  return crypto.subtle.generateKey(KEY_ALGORITHM, true, ["sign", "verify"]);
+  return crypto.subtle.generateKey(SERVER_KEY_ALGORITHM, true, ["sign", "verify"]);
 }
 
 export async function signAsServer(privateKey: CryptoKey, deviceNonce: string): Promise<string> {
@@ -105,7 +105,7 @@ export function toBase64(bytes: Uint8Array): string {
 }
 
 async function isSignedByServer(serverKey: string, signature: string, deviceNonce: string): Promise<boolean> {
-  const publicKey = await crypto.subtle.importKey("raw", fromBase64(serverKey), KEY_ALGORITHM, false, ["verify"]);
+  const publicKey = await crypto.subtle.importKey("raw", fromBase64(serverKey), SERVER_KEY_ALGORITHM, false, ["verify"]);
   return crypto.subtle.verify(SIGNATURE_ALGORITHM, publicKey, fromBase64(signature), toBytes(`sync-notes ${deviceNonce}`));
 }
 

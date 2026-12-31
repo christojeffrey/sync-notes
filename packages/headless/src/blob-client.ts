@@ -1,8 +1,10 @@
-/** Reads and writes attachments on the relay, which serves them over HTTP on the host and port of its WebSocket. */
+import { MISSING_BLOBS_NAME, toBlobUrl } from "@sync-notes/protocol";
+
+/** Reads and writes attachments on the server, which serves them over HTTP on the host and port of its WebSocket. */
 export class BlobClient {
   private connection: { serverUrl: string; blobToken: string } | null = null;
 
-  /** Each connection can have another address, and gets a new token from the relay. */
+  /** Each connection can have another address, and gets a new token from the server. */
   useConnection(serverUrl: string, blobToken: string): void {
     this.connection = { serverUrl, blobToken };
   }
@@ -20,9 +22,9 @@ export class BlobClient {
     return bytes;
   }
 
-  /** Lists which of these blobs the relay does not have, for example after its data was reset. */
+  /** Lists which of these blobs the server does not have, for example after its data was reset. */
   async findMissingHashes(hashes: string[]): Promise<string[]> {
-    const response = await this.request("missing", { method: "POST", body: JSON.stringify(hashes) });
+    const response = await this.request(MISSING_BLOBS_NAME, { method: "POST", body: JSON.stringify(hashes) });
     return response.json();
   }
 
@@ -31,10 +33,7 @@ export class BlobClient {
       throw new Error("no server is connected");
     }
     const { serverUrl, blobToken } = this.connection;
-    const blobUrl = new URL(serverUrl);
-    blobUrl.protocol = blobUrl.protocol === "wss:" ? "https:" : "http:";
-    blobUrl.pathname = `/blobs/${blobName}`;
-    const response = await fetch(blobUrl, { ...init, headers: { Authorization: `Bearer ${blobToken}` } });
+    const response = await fetch(toBlobUrl(serverUrl, blobName), { ...init, headers: { Authorization: `Bearer ${blobToken}` } });
     if (!response.ok) {
       throw new Error(`The server answered ${response.status} for the blob ${blobName}`);
     }

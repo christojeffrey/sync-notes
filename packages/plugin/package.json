@@ -1,5 +1,5 @@
 {
-  "name": "@obsidian-collab/plugin",
+  "name": "@sync-notes/plugin",
   "private": true,
   "type": "module",
   "scripts": {
@@ -7,14 +7,14 @@
     "dev": "bun esbuild.config.mjs"
   },
   "dependencies": {
-    "@obsidian-collab/protocol": "workspace:*",
+    "@sync-notes/protocol": "workspace:*",
     "y-codemirror.next": "^0.3.6",
     "y-indexeddb": "^9.0.12"
   },
   "devDependencies": {
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "6.43.13",
-    "@obsidian-collab/server": "workspace:*",
+    "@sync-notes/server": "workspace:*",
     "@types/node": "^26.6.12",
     "builtin-modules": "^5.5.0",
     "esbuild": "^0.28.2",

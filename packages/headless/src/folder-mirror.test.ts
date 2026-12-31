@@ -17,9 +17,9 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as Y from "yjs";
-import { SyncConnection } from "@obsidian-collab/plugin/src/sync-connection";
-import { addFile, deleteFile, findFileId, getAttachmentHashes, getFilePaths, getNoteText, renameFile } from "@obsidian-collab/protocol";
-import { startSyncServer } from "@obsidian-collab/server/src/sync-server";
+import { SyncConnection } from "@sync-notes/plugin/src/sync-connection";
+import { addFile, deleteFile, findFileId, getAttachmentHashes, getFilePaths, getNoteText, renameFile } from "@sync-notes/protocol";
+import { startSyncServer } from "@sync-notes/server/src/sync-server";
 import { BlobClient } from "./blob-client";
 import { FolderMirror } from "./folder-mirror";
 import { LocalFolder } from "./local-folder";
@@ -38,7 +38,7 @@ afterEach(() => {
   cleanups.length = 0;
 });
 
-type Relay = {
+type TestServer = {
   serverUrl: string;
   database: Database;
   stop: () => void;
@@ -46,7 +46,7 @@ type Relay = {
   writeDoc: (docName: string, change: (doc: Y.Doc) => void) => void;
 };
 
-function startRelay(database = new Database(":memory:"), password = PASSWORD): Relay {
+function startTestServer(database = new Database(":memory:"), password = PASSWORD): TestServer {
   const server = startSyncServer({ port: 0, password, database, blobFolderPath: makeFolder() });
   cleanups.push(() => server.stop(true));
   const readDoc = (docName: string) => {
@@ -76,7 +76,7 @@ class TestDevice {
   stateDatabase = new Database(":memory:");
   private folderMirror: FolderMirror | null = null;
 
-  constructor(public relay: Relay) {}
+  constructor(public server: TestServer) {}
 
   start(): void {
     const folderMirror = this.makeFolderMirror();
@@ -86,7 +86,7 @@ class TestDevice {
 
   private makeFolderMirror(): FolderMirror {
     this.folderMirror = new FolderMirror({
-      serverUrls: [this.relay.serverUrl],
+      serverUrls: [this.server.serverUrl],
       credentials: { vaultName: VAULT_NAME, password: PASSWORD, serverKey: null },
       localFolder: new LocalFolder(this.folderPath),
       syncedFileStore: new SyncedFileStore(this.stateDatabase),
@@ -97,7 +97,7 @@ class TestDevice {
     return this.folderMirror;
   }
 
-  /** Syncs like the service does: only when the watcher or the relay reports a change. */
+  /** Syncs like the service does: only when the watcher or the server reports a change. */
   startLoop(): void {
     const syncLoop = new SyncLoop(this.folderPath, this.makeFolderMirror(), () => this.logs.push("Synced"));
     void syncLoop.run();
@@ -108,7 +108,7 @@ class TestDevice {
     this.folderMirror!.stop();
   }
 
-  /** Runs passes until the docs of the relay arrived and two full passes are done, which a local delete needs. */
+  /** Runs passes until the docs of the server arrived and two full passes are done, which a local delete needs. */
   async sync(): Promise<void> {
     let fullPassCount = 0;
     for (let attempt = 0; attempt < 200 && fullPassCount < 3; attempt++) {
@@ -164,8 +164,8 @@ class RemoteDevice {
   private readonly receivedDocNames = new Set<string>();
   private readonly connection: SyncConnection;
 
-  constructor(relay: Relay) {
-    this.connection = new SyncConnection([relay.serverUrl], { vaultName: VAULT_NAME, password: PASSWORD, serverKey: null }, {
+  constructor(server: TestServer) {
+    this.connection = new SyncConnection([server.serverUrl], { vaultName: VAULT_NAME, password: PASSWORD, serverKey: null }, {
       onDocSynced: (docName) => this.receivedDocNames.add(docName),
       onStatusChange: () => {},
     });
@@ -210,39 +210,39 @@ class RemoteDevice {
   }
 }
 
-async function connectRemoteDevice(relay: Relay): Promise<RemoteDevice> {
-  const remoteDevice = new RemoteDevice(relay);
+async function connectRemoteDevice(server: TestServer): Promise<RemoteDevice> {
+  const remoteDevice = new RemoteDevice(server);
   await remoteDevice.loadNotes();
   return remoteDevice;
 }
 
-/** Gives the relay time to forward what a remote device just changed. */
-function waitForRelay(): Promise<void> {
+/** Gives the server time to forward what a remote device just changed. */
+function waitForServer(): Promise<void> {
   return Bun.sleep(100);
 }
 
 function makeFolder(): string {
-  const folderPath = mkdtempSync(join(tmpdir(), "collab-headless-"));
+  const folderPath = mkdtempSync(join(tmpdir(), "sync-notes-headless-"));
   cleanups.push(() => rmSync(folderPath, { recursive: true, force: true }));
   return folderPath;
 }
 
-async function startPair(files: Record<string, string>): Promise<{ relay: Relay; pi: TestDevice; mac: TestDevice }> {
-  const relay = startRelay();
-  const pi = new TestDevice(relay);
-  const mac = new TestDevice(relay);
+async function startPair(files: Record<string, string>): Promise<{ server: TestServer; pi: TestDevice; mac: TestDevice }> {
+  const server = startTestServer();
+  const pi = new TestDevice(server);
+  const mac = new TestDevice(server);
   Object.entries(files).forEach(([path, content]) => mac.write(path, content));
   mac.start();
   await mac.sync();
   pi.start();
   await pi.sync();
-  return { relay, pi, mac };
+  return { server, pi, mac };
 }
 
 test("notes and attachments reach the other device with the same bytes", async () => {
-  const relay = startRelay();
-  const pi = new TestDevice(relay);
-  const mac = new TestDevice(relay);
+  const server = startTestServer();
+  const pi = new TestDevice(server);
+  const mac = new TestDevice(server);
   const imageBytes = new Uint8Array([0, 255, 10, 13, 128]);
   mac.write("jeff-inbox/Sync frame.md", "﻿line 1\r\nline 2 — é 🎨");
   mac.write("assets/a.png", imageBytes);
@@ -258,8 +258,8 @@ test("notes and attachments reach the other device with the same bytes", async (
 });
 
 test("an edit, a rename and a delete reach the other device", async () => {
-  const { relay, pi, mac } = await startPair({ "edit.md": "one", "move.md": "two", "delete.md": "three", "image.png": "old" });
-  const movedFileId = [...getFilePaths(relay.readDoc("folder"))].find(([, path]) => path === "move.md")![0];
+  const { server, pi, mac } = await startPair({ "edit.md": "one", "move.md": "two", "delete.md": "three", "image.png": "old" });
+  const movedFileId = [...getFilePaths(server.readDoc("folder"))].find(([, path]) => path === "move.md")![0];
 
   pi.write("edit.md", "one changed");
   pi.move("move.md", "moved.md");
@@ -272,7 +272,7 @@ test("an edit, a rename and a delete reach the other device", async () => {
   expect(mac.read("edit.md")).toBe("one changed");
   expect(mac.read("image.png")).toBe("new");
   expect(mac.read(".trash/delete.md")).toBe("three");
-  expect(getFilePaths(relay.readDoc("folder")).get(movedFileId)).toBe("moved.md");
+  expect(getFilePaths(server.readDoc("folder")).get(movedFileId)).toBe("moved.md");
 });
 
 test("edits of one note on two devices merge, also when one device was stopped", async () => {
@@ -291,8 +291,8 @@ test("edits of one note on two devices merge, also when one device was stopped",
 });
 
 test("a restart with no changes sends and writes nothing", async () => {
-  const { relay, pi } = await startPair({ "note.md": "text", "image.png": "bytes" });
-  const folderStateBefore = Y.encodeStateAsUpdate(relay.readDoc("folder"));
+  const { server, pi } = await startPair({ "note.md": "text", "image.png": "bytes" });
+  const folderStateBefore = Y.encodeStateAsUpdate(server.readDoc("folder"));
   pi.stop();
   pi.logs.length = 0;
 
@@ -300,17 +300,17 @@ test("a restart with no changes sends and writes nothing", async () => {
   await pi.sync();
 
   expect(pi.logs.filter((log) => !log.startsWith("Connection"))).toEqual([]);
-  expect(Y.encodeStateAsUpdate(relay.readDoc("folder"))).toEqual(folderStateBefore);
+  expect(Y.encodeStateAsUpdate(server.readDoc("folder"))).toEqual(folderStateBefore);
 });
 
 test("a local file with the path of a different remote file is kept under a conflict name", async () => {
-  const relay = startRelay();
-  const mac = new TestDevice(relay);
+  const server = startTestServer();
+  const mac = new TestDevice(server);
   mac.write("note.md", "mac text");
   mac.write("same.md", "same text");
   mac.start();
   await mac.sync();
-  const pi = new TestDevice(relay);
+  const pi = new TestDevice(server);
   pi.write("note.md", "pi text");
   pi.write("same.md", "same text");
 
@@ -416,7 +416,7 @@ test("files that became empty while the client was stopped get their content bac
 });
 
 test("a download-only device does not send a delete that an earlier session left unsent", async () => {
-  const { relay, pi } = await startPair({ "a.md": "a", "b.md": "b" });
+  const { server, pi } = await startPair({ "a.md": "a", "b.md": "b" });
   pi.stop();
   const syncedFileStore = new SyncedFileStore(pi.stateDatabase);
   const folderDoc = new Y.Doc();
@@ -428,17 +428,17 @@ test("a download-only device does not send a delete that an earlier session left
   pi.start();
   await pi.sync();
 
-  expect(findFileId(relay.readDoc("folder"), "a.md")).toBeDefined();
+  expect(findFileId(server.readDoc("folder"), "a.md")).toBeDefined();
 });
 
 test("a download-only device receives files and sends nothing", async () => {
-  const relay = startRelay();
-  const mac = new TestDevice(relay);
+  const server = startTestServer();
+  const mac = new TestDevice(server);
   mac.write("note.md", "mac text");
   mac.write("edited.md", "mac text");
   mac.start();
   await mac.sync();
-  const pi = new TestDevice(relay);
+  const pi = new TestDevice(server);
   pi.isDownloadOnly = true;
   pi.write("only-pi.md", "pi text");
   pi.write("note.md", "pi text");
@@ -460,24 +460,24 @@ test("a download-only device receives files and sends nothing", async () => {
 });
 
 test("a remote path that leaves the folder is not written", async () => {
-  const relay = startRelay();
-  relay.writeDoc("folder", (folderDoc) => {
+  const server = startTestServer();
+  server.writeDoc("folder", (folderDoc) => {
     addFile(folderDoc, "../escape.md");
     addFile(folderDoc, ".obsidian/app.md");
   });
-  const pi = new TestDevice(relay);
+  const pi = new TestDevice(server);
 
   pi.start();
   await pi.sync();
 
   expect(existsSync(join(pi.folderPath, "../escape.md"))).toBe(false);
   expect(pi.has(".obsidian/app.md")).toBe(false);
-  expect(getFilePaths(relay.readDoc("folder")).size).toBe(2);
+  expect(getFilePaths(server.readDoc("folder")).size).toBe(2);
 });
 
 test("dot files and symbolic links stay on the device", async () => {
-  const relay = startRelay();
-  const pi = new TestDevice(relay);
+  const server = startTestServer();
+  const pi = new TestDevice(server);
   const outsideFolder = makeFolder();
   writeFileSync(join(outsideFolder, "private.md"), "private");
   symlinkSync(outsideFolder, join(pi.folderPath, "linked"));
@@ -488,8 +488,8 @@ test("dot files and symbolic links stay on the device", async () => {
   pi.start();
   await pi.sync();
 
-  expect([...getFilePaths(relay.readDoc("folder")).values()]).toEqual(["note.md"]);
-  expect(getAttachmentHashes(relay.readDoc("folder")).size).toBe(0);
+  expect([...getFilePaths(server.readDoc("folder")).values()]).toEqual(["note.md"]);
+  expect(getAttachmentHashes(server.readDoc("folder")).size).toBe(0);
 });
 
 test("a note that is not UTF-8 is not sent and stays unchanged", async () => {
@@ -504,11 +504,11 @@ test("a note that is not UTF-8 is not sent and stays unchanged", async () => {
 });
 
 test("a note that another device emptied keeps its old text in .trash", async () => {
-  const { relay, pi } = await startPair({ "note.md": "old text" });
-  const phone = await connectRemoteDevice(relay);
+  const { server, pi } = await startPair({ "note.md": "old text" });
+  const phone = await connectRemoteDevice(server);
 
   phone.emptyNote("note.md");
-  await waitForRelay();
+  await waitForServer();
   await pi.sync();
 
   expect(pi.read("note.md")).toBe("");
@@ -521,7 +521,7 @@ test("a received edit that was written right before a crash is not sent back as 
   pi.stateDatabase.run("CREATE TRIGGER crash BEFORE INSERT ON synced_files BEGIN SELECT RAISE(ABORT, 'crash'); END");
   mac.write("note.md", "hello big world");
   await mac.sync();
-  await waitForRelay();
+  await waitForServer();
   await pi.syncOnce();
   pi.stop();
   pi.stateDatabase.run("DROP TRIGGER crash");
@@ -537,30 +537,30 @@ test("a received edit that was written right before a crash is not sent back as 
   expect(mac.read("note.md")).toBe("hello big world!");
 });
 
-test("a new note reaches the relay with its text before its path", async () => {
-  const relay = startRelay();
-  const pi = new TestDevice(relay);
+test("a new note reaches the server with its text before its path", async () => {
+  const server = startTestServer();
+  const pi = new TestDevice(server);
   pi.write("note.md", "text");
 
   pi.start();
   await pi.sync();
 
-  const [fileId] = getFilePaths(relay.readDoc("folder")).keys();
+  const [fileId] = getFilePaths(server.readDoc("folder")).keys();
   const firstRowOfDoc = (docName: string) =>
-    relay.database.query<{ seq: number }, [string]>("SELECT MIN(seq) AS seq FROM doc_updates WHERE doc_id = ?").get(`${VAULT_NAME}/${docName}`)!.seq;
+    server.database.query<{ seq: number }, [string]>("SELECT MIN(seq) AS seq FROM doc_updates WHERE doc_id = ?").get(`${VAULT_NAME}/${docName}`)!.seq;
   expect(firstRowOfDoc(fileId!)).toBeLessThan(firstRowOfDoc("folder"));
 });
 
 test("notes whose names were swapped on another device swap here", async () => {
-  const { relay, pi } = await startPair({ "a.md": "A", "b.md": "B" });
-  const phone = await connectRemoteDevice(relay);
+  const { server, pi } = await startPair({ "a.md": "A", "b.md": "B" });
+  const phone = await connectRemoteDevice(server);
 
   phone.folderDoc.transact(() => {
     phone.rename("a.md", "swap.md");
     phone.rename("b.md", "a.md");
     phone.rename("swap.md", "b.md");
   });
-  await waitForRelay();
+  await waitForServer();
   await pi.sync();
 
   expect(pi.list()).toEqual(["a.md", "b.md"]);
@@ -569,11 +569,11 @@ test("notes whose names were swapped on another device swap here", async () => {
 });
 
 test("a remote file whose path is a local folder gets a conflict name, and the folder stays", async () => {
-  const { relay, pi, mac } = await startPair({ "project/plan.md": "plan", LICENSE: "license" });
-  const phone = await connectRemoteDevice(relay);
+  const { server, pi, mac } = await startPair({ "project/plan.md": "plan", LICENSE: "license" });
+  const phone = await connectRemoteDevice(server);
 
   phone.rename("LICENSE", "project");
-  await waitForRelay();
+  await waitForServer();
   await pi.sync();
 
   expect(pi.list()).toEqual(["project (conflict)", "project/plan.md"]);
@@ -583,13 +583,13 @@ test("a remote file whose path is a local folder gets a conflict name, and the f
 });
 
 test("a folder entry that is not usable does not stop the sync or remove the file", async () => {
-  const { relay, pi } = await startPair({ "note.md": "text", "kind.md": "kind" });
-  const phone = await connectRemoteDevice(relay);
+  const { server, pi } = await startPair({ "note.md": "text", "kind.md": "kind" });
+  const phone = await connectRemoteDevice(server);
 
   phone.folderDoc.getMap("files").set("faulty-id", 5);
   phone.rename("kind.md", "kind.txt");
   phone.noteText("note.md").insert(0, "new ");
-  await waitForRelay();
+  await waitForServer();
   await pi.sync();
   pi.stop();
   pi.start();
@@ -602,14 +602,14 @@ test("a folder entry that is not usable does not stop the sync or remove the fil
 });
 
 test("a deleted note goes to .trash with the last edit of another device", async () => {
-  const { relay, pi } = await startPair({ "note.md": "old" });
+  const { server, pi } = await startPair({ "note.md": "old" });
   pi.stop();
-  const laptop = await connectRemoteDevice(relay);
-  const phone = await connectRemoteDevice(relay);
+  const laptop = await connectRemoteDevice(server);
+  const phone = await connectRemoteDevice(server);
   laptop.noteText("note.md").insert(0, "new and ");
-  await waitForRelay();
+  await waitForServer();
   phone.delete("note.md");
-  await waitForRelay();
+  await waitForServer();
 
   pi.start();
   await pi.sync();
@@ -618,7 +618,7 @@ test("a deleted note goes to .trash with the last edit of another device", async
   expect(pi.read(".trash/note.md")).toBe("new and old");
 });
 
-test("a note that is too large for the relay is skipped, and the other notes sync", async () => {
+test("a note that is too large for the server is skipped, and the other notes sync", async () => {
   const { pi, mac } = await startPair({ "note.md": "text" });
 
   pi.write("large.md", "x".repeat(17 * 1024 * 1024));
@@ -631,13 +631,13 @@ test("a note that is too large for the relay is skipped, and the other notes syn
   expect(pi.logs.some((log) => log.startsWith("Failed large.md"))).toBe(true);
 });
 
-test("a note that is damaged on the relay does not hold back the other notes", async () => {
-  const { relay, pi, mac } = await startPair({ "damaged.md": "damaged", "note.md": "text" });
+test("a note that is damaged on the server does not hold back the other notes", async () => {
+  const { server, pi, mac } = await startPair({ "damaged.md": "damaged", "note.md": "text" });
   mac.stop();
   pi.stop();
-  await waitForRelay();
-  const damagedFileId = findFileId(relay.readDoc("folder"), "damaged.md")!;
-  relay.database.run('UPDATE doc_updates SET "update" = ? WHERE doc_id = ?', [new Uint8Array([1, 1, 5]), `${VAULT_NAME}/${damagedFileId}`]);
+  await waitForServer();
+  const damagedFileId = findFileId(server.readDoc("folder"), "damaged.md")!;
+  server.database.run('UPDATE doc_updates SET "update" = ? WHERE doc_id = ?', [new Uint8Array([1, 1, 5]), `${VAULT_NAME}/${damagedFileId}`]);
 
   pi.write("note.md", "text from pi");
   pi.start();
@@ -651,17 +651,17 @@ test("a note that is damaged on the relay does not hold back the other notes", a
   expect(pi.list()).toEqual(["damaged.md", "note.md"]);
 });
 
-test("attachments reach a new device after the relay lost its data", async () => {
-  const { relay, pi, mac } = await startPair({ "note.md": "text", "image.png": "image" });
+test("attachments reach a new device after the server lost its data", async () => {
+  const { server, pi, mac } = await startPair({ "note.md": "text", "image.png": "image" });
   mac.stop();
   pi.stop();
-  relay.stop();
+  server.stop();
 
-  const emptyRelay = startRelay();
-  pi.relay = emptyRelay;
+  const emptyServer = startTestServer();
+  pi.server = emptyServer;
   pi.start();
   await pi.sync();
-  const newDevice = new TestDevice(emptyRelay);
+  const newDevice = new TestDevice(emptyServer);
   newDevice.start();
   await newDevice.sync();
 
@@ -682,9 +682,9 @@ test("a remote change keeps the permissions of the file", async () => {
 });
 
 test("files behind a symbolic link are not sent, written or deleted", async () => {
-  const relay = startRelay();
-  const pi = new TestDevice(relay);
-  const mac = new TestDevice(relay);
+  const server = startTestServer();
+  const pi = new TestDevice(server);
+  const mac = new TestDevice(server);
   const outsideFolder = makeFolder();
   const outsidePath = join(outsideFolder, "outside.md");
   writeFileSync(outsidePath, "outside");
@@ -705,15 +705,15 @@ test("files behind a symbolic link are not sent, written or deleted", async () =
 });
 
 test("a symbolic link to a parent folder does not stop the sync", async () => {
-  const relay = startRelay();
-  const pi = new TestDevice(relay);
+  const server = startTestServer();
+  const pi = new TestDevice(server);
   pi.write("folder/note.md", "text");
   symlinkSync("..", join(pi.folderPath, "folder/parent"));
 
   pi.start();
   await pi.sync();
 
-  expect([...getFilePaths(relay.readDoc("folder")).values()]).toEqual(["folder/note.md"]);
+  expect([...getFilePaths(server.readDoc("folder")).values()]).toEqual(["folder/note.md"]);
 });
 
 test("a synced folder that is now a symbolic link is not deleted on the other device", async () => {
@@ -746,23 +746,23 @@ test("a device whose synced files are all behind a symbolic link still gets new 
 });
 
 test("the state file of the first version opens, and a restart sends and writes nothing", async () => {
-  const { relay, pi } = await startPair({ "note.md": "text", "image.png": "image" });
+  const { server, pi } = await startPair({ "note.md": "text", "image.png": "image" });
   pi.stop();
   pi.stateDatabase.run("DROP TABLE pending_writes");
-  const folderStateBefore = Y.encodeStateAsUpdate(relay.readDoc("folder"));
+  const folderStateBefore = Y.encodeStateAsUpdate(server.readDoc("folder"));
   pi.logs.length = 0;
 
   pi.start();
   await pi.sync();
 
   expect(pi.logs.filter((log) => !log.startsWith("Connection"))).toEqual([]);
-  expect(Y.encodeStateAsUpdate(relay.readDoc("folder"))).toEqual(folderStateBefore);
+  expect(Y.encodeStateAsUpdate(server.readDoc("folder"))).toEqual(folderStateBefore);
 });
 
-test("the loop sends and receives changes that the watcher and the relay report", async () => {
-  const relay = startRelay();
-  const pi = new TestDevice(relay);
-  const mac = new TestDevice(relay);
+test("the loop sends and receives changes that the watcher and the server report", async () => {
+  const server = startTestServer();
+  const pi = new TestDevice(server);
+  const mac = new TestDevice(server);
   pi.write("edit.md", "one");
   pi.write("delete.md", "two");
   pi.write("folder/move.md", "three");
@@ -780,8 +780,8 @@ test("the loop sends and receives changes that the watcher and the relay report"
 }, 20000);
 
 test("folders that another device renamed or deleted do not stay behind empty, but a hidden file keeps its folder", async () => {
-  const relay = startRelay();
-  const [pi, mac] = [new TestDevice(relay), new TestDevice(relay)];
+  const server = startTestServer();
+  const [pi, mac] = [new TestDevice(server), new TestDevice(server)];
   pi.write("old/deep/Plan.md", "Plan");
   pi.write("gone/Note.md", "Note");
   pi.write("hidden/Note.md", "Note");
@@ -801,19 +801,19 @@ test("folders that another device renamed or deleted do not stay behind empty, b
 });
 
 test("a server with another password gets no notes, and the right server gets them later", async () => {
-  const strangerRelay = startRelay(undefined, "another-password");
-  const pi = new TestDevice(strangerRelay);
+  const strangerServer = startTestServer(undefined, "another-password");
+  const pi = new TestDevice(strangerServer);
   pi.write("Secret.md", "secret");
   pi.start();
   await waitFor(() => pi.logs.includes("Connection: wrongPassword"));
-  expect(getFilePaths(strangerRelay.readDoc("folder")).size).toBe(0);
+  expect(getFilePaths(strangerServer.readDoc("folder")).size).toBe(0);
   pi.stop();
 
-  pi.relay = startRelay();
+  pi.server = startTestServer();
   pi.start();
   await pi.sync();
 
-  expect([...getFilePaths(pi.relay.readDoc("folder")).values()]).toEqual(["Secret.md"]);
+  expect([...getFilePaths(pi.server.readDoc("folder")).values()]).toEqual(["Secret.md"]);
 });
 
 async function waitFor(condition: () => boolean | Promise<boolean>): Promise<void> {

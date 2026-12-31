@@ -1,22 +1,22 @@
-import { decodeFrame } from "@obsidian-collab/protocol";
+import { decodeFrame } from "@sync-notes/protocol";
 
-type ProxySocketData = { protocol: string; relaySocket: WebSocket | null; unsentFrames: (string | Buffer<ArrayBuffer>)[]; heldFrames: Uint8Array<ArrayBuffer>[] };
+type ProxySocketData = { protocol: string; serverSocket: WebSocket | null; unsentFrames: (string | Buffer<ArrayBuffer>)[]; heldFrames: Uint8Array<ArrayBuffer>[] };
 
-/** Sits between one device and the relay, and can hold or lose frames as a bad connection does. */
-export class RelayProxy {
+/** Sits between one device and the server, and can hold or lose frames as a bad connection does. */
+export class ServerProxy {
   isFrameHeld: (docName: string) => boolean = () => false;
   isDead = false;
   private readonly sockets = new Set<Bun.ServerWebSocket<ProxySocketData>>();
   private readonly server: Bun.Server<ProxySocketData>;
 
-  constructor(relayUrl: string) {
+  constructor(serverUrl: string) {
     const { sockets } = this;
     this.server = Bun.serve<ProxySocketData>({
       port: 0,
       fetch(request, server) {
         const protocol = request.headers.get("Sec-WebSocket-Protocol") ?? "";
         server.upgrade(request, {
-          data: { protocol, relaySocket: null, unsentFrames: [], heldFrames: [] },
+          data: { protocol, serverSocket: null, unsentFrames: [], heldFrames: [] },
           headers: { "Sec-WebSocket-Protocol": protocol },
         });
         return undefined;
@@ -24,11 +24,11 @@ export class RelayProxy {
       websocket: {
         open: (socket) => {
           sockets.add(socket);
-          const relaySocket = new WebSocket(relayUrl, socket.data.protocol);
-          relaySocket.binaryType = "arraybuffer";
-          socket.data.relaySocket = relaySocket;
-          relaySocket.onopen = () => socket.data.unsentFrames.splice(0).forEach((frame) => relaySocket.send(frame));
-          relaySocket.onmessage = ({ data }: MessageEvent<string | ArrayBuffer>) => {
+          const serverSocket = new WebSocket(serverUrl, socket.data.protocol);
+          serverSocket.binaryType = "arraybuffer";
+          socket.data.serverSocket = serverSocket;
+          serverSocket.onopen = () => socket.data.unsentFrames.splice(0).forEach((frame) => serverSocket.send(frame));
+          serverSocket.onmessage = ({ data }: MessageEvent<string | ArrayBuffer>) => {
             if (typeof data === "string") {
               socket.send(data);
               return;
@@ -40,21 +40,21 @@ export class RelayProxy {
               socket.send(frame);
             }
           };
-          relaySocket.onclose = () => socket.close();
+          serverSocket.onclose = () => socket.close();
         },
         message: ({ data }, frame) => {
           if (this.isDead) {
             return;
           }
-          if (data.relaySocket?.readyState === WebSocket.OPEN) {
-            data.relaySocket.send(frame as string);
+          if (data.serverSocket?.readyState === WebSocket.OPEN) {
+            data.serverSocket.send(frame as string);
           } else {
             data.unsentFrames.push(frame as string);
           }
         },
         close: (socket) => {
           sockets.delete(socket);
-          socket.data.relaySocket?.close();
+          socket.data.serverSocket?.close();
         },
       },
     });

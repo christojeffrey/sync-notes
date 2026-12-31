@@ -8,11 +8,11 @@ export const FOLDER_DOC_NAME = "folder";
 
 /**
  * The WebSocket subprotocol that each client asks for. Change its number when an older client could damage the files of a newer one:
- * the relay refuses a client that asks for another name.
+ * the server refuses a client that asks for another name.
  */
 export const SYNC_SUBPROTOCOL = "sync-notes-1";
 
-/** The relay closes the connection of a client that sends a larger frame. */
+/** The server closes the connection of a client that sends a larger frame. */
 export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 
 export const WRONG_PASSWORD_CLOSE_CODE = 4401;

@@ -1,9 +1,7 @@
 import type { Database } from "bun:sqlite";
-import { makeServerKeyPair, signAsServer, toBase64 } from "@obsidian-collab/protocol";
+import { SERVER_KEY_ALGORITHM, makeServerKeyPair, signAsServer, toBase64 } from "@sync-notes/protocol";
 
-const PRIVATE_KEY_ALGORITHM = { name: "ECDSA", namedCurve: "P-256" };
-
-/** The key pair by which devices know this relay at every address. It lives in the database with the notes. */
+/** The key pair by which devices know this server at every address. It lives in the database with the notes. */
 export class ServerIdentity {
   private constructor(
     readonly serverKey: string,
@@ -17,7 +15,7 @@ export class ServerIdentity {
       .get();
     if (row !== null) {
       const jsonWebKey = JSON.parse(row.privateKey) as JsonWebKey;
-      const privateKey = await crypto.subtle.importKey("jwk", jsonWebKey, PRIVATE_KEY_ALGORITHM, false, ["sign"]);
+      const privateKey = await crypto.subtle.importKey("jwk", jsonWebKey, SERVER_KEY_ALGORITHM, false, ["sign"]);
       return new ServerIdentity(row.serverKey, privateKey);
     }
     const keyPair = await makeServerKeyPair();

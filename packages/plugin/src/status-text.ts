@@ -1,3 +1,4 @@
+import { describeCount } from "@sync-notes/protocol";
 import { describeConnectionFailure } from "./connection-failure";
 import type { SyncStatus } from "./folder-sync";
 import { describeServerAddress } from "./server-address";
@@ -26,13 +27,13 @@ export function describeSyncStatus(status: SyncStatus, vaultName: string): Statu
     case "connecting":
       return { title: "Connecting", detail: describeServerAddress(status.serverUrl), connectedServerUrl: null, canRetry: false };
     case "syncing":
-      return describeConnection("Syncing", `${status.syncedNoteCount} of ${status.noteCount} notes synced`, status.serverUrl);
+      return describeConnection("Syncing", `${status.syncedNoteCount} of ${describeCount(status.noteCount, "note")} synced`, status.serverUrl);
     case "transferringAttachments":
-      return describeConnection("Syncing", `${status.leftAttachmentCount} attachments left`, status.serverUrl);
+      return describeConnection("Syncing", `${describeCount(status.leftAttachmentCount, "attachment")} left`, status.serverUrl);
     case "filesFailed":
-      return describeConnection("Connected", `${status.failedFileCount} files did not sync. They are tried again at the next connection.`, status.serverUrl);
+      return describeConnection("Connected", `${describeCount(status.failedFileCount, "file")} did not sync. The next connection tries again.`, status.serverUrl);
     case "synced":
-      return describeConnection("Connected", `${status.noteCount} notes synced`, status.serverUrl);
+      return describeConnection("Connected", `${describeCount(status.noteCount, "note")} synced`, status.serverUrl);
     case "offline":
       return describeFailure(describeConnectionFailure(status.kind));
     case "wrongPassword":

@@ -1,15 +1,15 @@
 import * as Y from "yjs";
-import { type DiskChange, findFreeConflictPath, getAttachmentHashes, isNotePath, planDiskChanges, renameFile } from "@obsidian-collab/protocol";
+import { type DiskChange, findFreeConflictPath, getAttachmentHashes, isNotePath, planDiskChanges, renameFile } from "@sync-notes/protocol";
 import { type BlobClient, hashBytes } from "./blob-client";
 import { areSyncedFilesGone } from "./lost-folder";
 import { type FileStamp, type LocalFolder, isSameStamp } from "./local-folder";
 import { encodeNoteText, loadNoteState } from "./note-text";
 import type { ProblemLog } from "./problem-log";
-import type { RelayDocs } from "./relay-docs";
+import type { ServerDocs } from "./server-docs";
 import type { SyncedFile, SyncedFileStore } from "./synced-file-store";
 
 export type RemoteChangeApplierOptions = {
-  relayDocs: RelayDocs;
+  serverDocs: ServerDocs;
   localFolder: LocalFolder;
   syncedFileStore: SyncedFileStore;
   blobClient: BlobClient;
@@ -46,11 +46,11 @@ export class RemoteChangeApplier {
   }
 
   private planRemotePathChanges(): DiskChange[] {
-    const { relayDocs, syncedFileStore } = this.options;
-    const folderPaths = relayDocs.listFilePaths();
+    const { serverDocs, syncedFileStore } = this.options;
+    const folderPaths = serverDocs.listFilePaths();
     const diskPaths = new Map<string, string>();
     for (const { fileId, path } of syncedFileStore.listSyncedFiles()) {
-      if (folderPaths.has(fileId) || !relayDocs.hasFile(fileId)) {
+      if (folderPaths.has(fileId) || !serverDocs.hasFile(fileId)) {
         diskPaths.set(fileId, path);
       }
     }
@@ -71,7 +71,7 @@ export class RemoteChangeApplier {
   }
 
   private async applyRemoteDelete(syncedFile: SyncedFile): Promise<void> {
-    const { relayDocs, localFolder, syncedFileStore, problemLog, log } = this.options;
+    const { serverDocs, localFolder, syncedFileStore, problemLog, log } = this.options;
     const { fileId, path, noteState } = syncedFile;
     const fileStamp = localFolder.readStamp(path);
     if (fileStamp === null) {
@@ -84,7 +84,7 @@ export class RemoteChangeApplier {
       return;
     }
     if (noteState !== null) {
-      if (!relayDocs.isNoteReceived(fileId)) {
+      if (!serverDocs.isNoteReceived(fileId)) {
         return;
       }
       await this.writeLatestNoteText(syncedFile, fileStamp);
@@ -96,7 +96,7 @@ export class RemoteChangeApplier {
 
   /** Another device can edit a note before a third one deletes it, and .trash must hold that edit. */
   private async writeLatestNoteText(syncedFile: SyncedFile, fileStamp: FileStamp): Promise<void> {
-    const noteDoc = this.options.relayDocs.findNoteDoc(syncedFile.fileId)!;
+    const noteDoc = this.options.serverDocs.findNoteDoc(syncedFile.fileId)!;
     const noteState = Y.encodeStateAsUpdate(noteDoc);
     const bytes = encodeNoteText(noteDoc);
     const hash = hashBytes(bytes);
@@ -119,12 +119,12 @@ export class RemoteChangeApplier {
   }
 
   private async createLocalFile(fileId: string, path: string): Promise<void> {
-    const { relayDocs, localFolder, syncedFileStore, problemLog, isDownloadOnly, log } = this.options;
+    const { serverDocs, localFolder, syncedFileStore, problemLog, isDownloadOnly, log } = this.options;
     // The note arrived during this pass, so a later pass has its text.
-    if (isNotePath(path) && !relayDocs.isNoteReceived(fileId)) {
+    if (isNotePath(path) && !serverDocs.isNoteReceived(fileId)) {
       return;
     }
-    const noteDoc = relayDocs.findNoteDoc(fileId);
+    const noteDoc = serverDocs.findNoteDoc(fileId);
     const noteState = noteDoc === undefined ? null : Y.encodeStateAsUpdate(noteDoc);
     const bytes = await this.readRemoteContent(fileId, noteState);
     const hash = hashBytes(bytes);
@@ -147,7 +147,7 @@ export class RemoteChangeApplier {
 
   /** Returns false when the path stays taken in this pass. */
   private async freePath(fileId: string, path: string): Promise<boolean> {
-    const { relayDocs, localFolder, syncedFileStore, problemLog, isDownloadOnly, log } = this.options;
+    const { serverDocs, localFolder, syncedFileStore, problemLog, isDownloadOnly, log } = this.options;
     const pathHolder = localFolder.findPathHolder(path);
     if (pathHolder === "nothing") {
       return true;
@@ -161,9 +161,9 @@ export class RemoteChangeApplier {
       return false;
     }
     if (pathHolder === "folder") {
-      const conflictPath = findFreeConflictPath(path, new Set(relayDocs.listFilePaths().values()));
+      const conflictPath = findFreeConflictPath(path, new Set(serverDocs.listFilePaths().values()));
       log(`Conflict: ${path} is a folder here, so the file of the other device is now ${conflictPath}`);
-      renameFile(relayDocs.folderDoc, fileId, conflictPath);
+      renameFile(serverDocs.folderDoc, fileId, conflictPath);
       return false;
     }
     if (syncedFileStore.listSyncedFiles().some((syncedFile) => syncedFile.path === path)) {
@@ -177,13 +177,13 @@ export class RemoteChangeApplier {
   }
 
   private async applyRemoteContents(): Promise<void> {
-    const { relayDocs, syncedFileStore, problemLog } = this.options;
-    const attachmentHashes = getAttachmentHashes(relayDocs.folderDoc);
-    const filePaths = relayDocs.listFilePaths();
+    const { serverDocs, syncedFileStore, problemLog } = this.options;
+    const attachmentHashes = getAttachmentHashes(serverDocs.folderDoc);
+    const filePaths = serverDocs.listFilePaths();
     for (const syncedFile of syncedFileStore.listSyncedFiles()) {
       const { fileId, path, hash, noteState } = syncedFile;
       const isChanged =
-        noteState === null ? attachmentHashes.get(fileId) !== hash : relayDocs.isNoteChanged(fileId) && relayDocs.isNoteReceived(fileId);
+        noteState === null ? attachmentHashes.get(fileId) !== hash : serverDocs.isNoteChanged(fileId) && serverDocs.isNoteReceived(fileId);
       if (filePaths.has(fileId) && isChanged) {
         await problemLog.logFailure(path, () => this.updateLocalFile(syncedFile));
       }
@@ -191,18 +191,18 @@ export class RemoteChangeApplier {
   }
 
   private async updateLocalFile(syncedFile: SyncedFile): Promise<void> {
-    const { relayDocs } = this.options;
+    const { serverDocs } = this.options;
     const { fileId } = syncedFile;
-    const noteDoc = relayDocs.findNoteDoc(fileId);
+    const noteDoc = serverDocs.findNoteDoc(fileId);
     // Read before the first await, so an edit that arrives during the write marks the note as changed again.
     const noteState = noteDoc === undefined ? null : Y.encodeStateAsUpdate(noteDoc);
-    relayDocs.markNoteUnchanged(fileId);
+    serverDocs.markNoteUnchanged(fileId);
     let isUpdated = false;
     try {
       isUpdated = await this.writeRemoteContent(syncedFile, noteState);
     } finally {
       if (!isUpdated && noteDoc !== undefined) {
-        relayDocs.markNoteChanged(fileId);
+        serverDocs.markNoteChanged(fileId);
       }
     }
   }
@@ -254,7 +254,7 @@ export class RemoteChangeApplier {
     if (noteState !== null) {
       return encodeNoteText(loadNoteState(noteState));
     }
-    const hash = getAttachmentHashes(this.options.relayDocs.folderDoc).get(fileId)!;
+    const hash = getAttachmentHashes(this.options.serverDocs.folderDoc).get(fileId)!;
     return this.options.blobClient.downloadBlob(hash);
   }
 

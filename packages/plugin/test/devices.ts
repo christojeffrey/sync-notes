@@ -5,9 +5,9 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Y from "yjs";
-import { FOLDER_DOC_NAME, addFile, getAttachmentHashes, getFilePaths, getNoteText } from "@obsidian-collab/protocol";
-import { DocUpdateStore } from "@obsidian-collab/server/src/doc-update-store";
-import { startSyncServer } from "@obsidian-collab/server/src/sync-server";
+import { FOLDER_DOC_NAME, addFile, getAttachmentHashes, getFilePaths, getNoteText } from "@sync-notes/protocol";
+import { DocUpdateStore } from "@sync-notes/server/src/doc-update-store";
+import { startSyncServer } from "@sync-notes/server/src/sync-server";
 import type { FolderSync as FolderSyncType, SyncStatus } from "../src/folder-sync";
 import type { SyncNotesSettings } from "../src/settings";
 import * as fakeObsidian from "./fake-obsidian";
@@ -18,7 +18,7 @@ Object.assign(globalThis, { window: globalThis });
 export const { FolderSync } = await import("../src/folder-sync");
 export const { EditorBindings } = await import("../src/editor-binding");
 export const { default: SyncNotesPlugin } = await import("../src/main");
-export const { findRelayUrls } = await import("../src/relay-finder");
+export const { findServerUrls } = await import("../src/server-finder");
 export const { checkServer, describeServerAddress, readServerAddress } = await import("../src/server-address");
 
 export const PASSWORD = "test-password";
@@ -36,10 +36,10 @@ const otherServers: (typeof server)[] = [];
 let vaults: FakeVault[];
 
 /** Every test file calls this, because Bun runs the hooks of a module only for the first file that imports it. */
-export function useTestRelay(): void {
+export function useTestServer(): void {
   beforeEach(() => {
     database = new Database(":memory:");
-    blobFolderPath = mkdtempSync(join(tmpdir(), "collab-plugin-"));
+    blobFolderPath = mkdtempSync(join(tmpdir(), "sync-notes-plugin-"));
     server = startSyncServer({ port: 0, password: PASSWORD, database, blobFolderPath });
     runningSyncs = [];
     vaults = [];
@@ -50,7 +50,7 @@ export function useTestRelay(): void {
 
   afterEach(() => {
     runningSyncs.forEach((folderSync) => void folderSync.stop());
-    // Bun never finishes this stop after the relay refused a device.
+    // Bun never finishes this stop after the server refused a device.
     void server.stop(true);
     otherServers.splice(0).forEach((otherServer) => void otherServer.stop(true));
     expect(vaults.flatMap((vault) => vault.listUselessFolders())).toEqual([]);
@@ -71,8 +71,8 @@ export async function moveToServer(device: Device, serverUrl: string): Promise<v
   startSync(device);
 }
 
-/** Starts a relay that has the same password and its own notes. Returns its URL. */
-export function startOtherRelay(): string {
+/** Starts a server that has the same password and its own notes. Returns its URL. */
+export function startOtherServer(): string {
   const otherDatabase = new Database(":memory:");
   const otherServer = startSyncServer({ port: 0, password: PASSWORD, database: otherDatabase, blobFolderPath });
   otherServers.push(otherServer);
@@ -94,7 +94,7 @@ export function makeDevice(files: Files = {}, settings: Partial<SyncNotesSetting
   const vault = new FakeVault(crypto.randomUUID());
   vaults.push(vault);
   Object.entries(files).forEach(([path, text]) => vault.putFile(path, toFileContent(path, text)));
-  const defaultSettings = { serverUrls: [`ws://localhost:${server.port}`], deviceName: "Test", folderPath: "", vaultName: VAULT_NAME, serverKey: null, isReceiveOnly: false };
+  const defaultSettings = { serverUrls: [`ws://localhost:${server.port}`], deviceName: "Test", folderPath: "", vaultName: VAULT_NAME, serverKey: null, isDownloadOnly: false };
   return { vault, settings: { ...defaultSettings, ...settings }, password: PASSWORD, folderSync: null, statuses: [] };
 }
 
@@ -125,24 +125,32 @@ export async function restartKilledApp(device: Device): Promise<void> {
   startSync(device);
 }
 
-/** Starts a device with these files and waits until the relay has them. */
+/** Starts a device with these files and waits until the server has them. */
 export async function shareFiles(files: Files, settings: Partial<SyncNotesSettings> = {}): Promise<Device> {
   const device = makeDevice(files, settings);
   startSync(device);
-  await waitUntil(() => Bun.deepEquals(readRelay(), toRelayFiles(files)));
+  await waitUntil(() => Bun.deepEquals(readServer(), toServerFiles(files)));
   await Bun.sleep(SETTLE_MILLIS);
-  expect(readRelay()).toEqual(toRelayFiles(files));
+  expect(readServer()).toEqual(toServerFiles(files));
   return device;
 }
 
-/** Starts an empty device and waits until it has all files of the relay. */
+/** Starts an empty device and waits until it has all files of the server. */
 export async function joinDevice(settings: Partial<SyncNotesSettings> = {}): Promise<Device> {
   const device = makeDevice({}, settings);
   startSync(device);
-  const hasEveryContent = () => Bun.deepEquals(Object.values(toRelayFiles(readDevice(device))).sort(), Object.values(readRelay()).sort());
+  const hasEveryContent = () => Bun.deepEquals(Object.values(toServerFiles(readDevice(device))).sort(), Object.values(readServer()).sort());
   await waitUntil(hasEveryContent);
   await Bun.sleep(SETTLE_MILLIS);
   return device;
+}
+
+/** Until the server confirms the text that a device gave a note, that device keeps the note when another device deletes it. */
+export async function waitUntilEditsConfirmed(device: Device): Promise<void> {
+  const localFileRecords = device.folderSync!["localFileRecords"];
+  const hasUnsentEdit = () => [...localFileRecords.listFiles().keys()].some((fileId) => localFileRecords.hasUnsentEdit(fileId));
+  await waitUntil(() => !hasUnsentEdit());
+  expect(hasUnsentEdit()).toBe(false);
 }
 
 export async function editFile(device: Device, path: string, text: string): Promise<void> {
@@ -173,8 +181,8 @@ export function readTrash({ vault }: Device): Files {
   return toTexts(vault.trashedContents);
 }
 
-/** An attachment shows as its hash, because the relay's folder doc holds no bytes. */
-export function readRelay(vaultName = VAULT_NAME): Files {
+/** An attachment shows as its hash, because the server's folder doc holds no bytes. */
+export function readServer(vaultName = VAULT_NAME): Files {
   const docUpdateStore = new DocUpdateStore(database);
   const folderDoc = docUpdateStore.loadDoc(toDocId(vaultName, FOLDER_DOC_NAME));
   const attachmentHashes = getAttachmentHashes(folderDoc);
@@ -193,19 +201,19 @@ export async function waitUntil(isDone: () => boolean, longestWaitMillis = LONGE
   }
 }
 
-export async function waitForRelay(files: Files): Promise<void> {
-  await waitForFiles(() => readRelay(), toRelayFiles(files));
+export async function waitForServer(files: Files): Promise<void> {
+  await waitForFiles(() => readServer(), toServerFiles(files));
 }
 
 export async function waitForDevice(device: Device, files: Files): Promise<void> {
   await waitForFiles(() => readDevice(device), files);
 }
 
-/** Waits until every device and the relay have exactly these files, and nothing else follows. */
+/** Waits until every device and the server have exactly these files, and nothing else follows. */
 export async function waitForAll(devices: Device[], files: Files): Promise<void> {
   const isEverywhere = () => devices.every((device) => Bun.deepEquals(readDevice(device), files));
   await waitUntil(isEverywhere);
-  await waitForRelay(files);
+  await waitForServer(files);
   devices.forEach((device) => expect(readDevice(device)).toEqual(files));
 }
 
@@ -220,7 +228,7 @@ function toTexts(contents: ReadonlyMap<string, string | ArrayBuffer>): Files {
   return Object.fromEntries([...contents].map(([path, content]) => [path, typeof content === "string" ? content : new TextDecoder().decode(content)]));
 }
 
-function toRelayFiles(files: Files): Files {
+function toServerFiles(files: Files): Files {
   return Object.fromEntries(Object.entries(files).map(([path, text]) => [path, path.endsWith(".md") ? text : hashText(text)]));
 }
 
@@ -232,20 +240,20 @@ function hashText(text: string): string {
   return new Bun.CryptoHasher("sha256").update(text).digest("hex");
 }
 
-/** Removes what the relay stored, as when its data folder is lost. */
-export function clearRelay(): void {
+/** Removes what the server stored, as when its data folder is lost. */
+export function clearServer(): void {
   database.run("DELETE FROM doc_updates");
 }
 
 /** Closes every connection. The devices connect again by themselves. */
-export async function restartRelay(): Promise<void> {
+export async function restartServer(): Promise<void> {
   const { port } = server;
   await server.stop(true);
   server = startSyncServer({ port: port!, password: PASSWORD, database, blobFolderPath });
 }
 
-/** Stores an entry in the relay's folder doc that the plugin itself would never send. */
-export function addRelayPath(path: string): void {
+/** Stores an entry in the server's folder doc that the plugin itself would never send. */
+export function addServerPath(path: string): void {
   const docUpdateStore = new DocUpdateStore(database);
   const folderDoc = new Y.Doc();
   addFile(folderDoc, path);

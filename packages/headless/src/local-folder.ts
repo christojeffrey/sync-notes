@@ -75,7 +75,7 @@ export class LocalFolder {
     const parentDiskPath = dirname(diskPath);
     const replacedStats = this.readStats(relativePath);
     await mkdir(parentDiskPath, { recursive: true });
-    const tempPath = join(parentDiskPath, `.collab-${crypto.randomUUID()}.tmp`);
+    const tempPath = join(parentDiskPath, `.sync-notes-${crypto.randomUUID()}.tmp`);
     let stamp: FileStamp;
     try {
       const tempFile = await open(tempPath, "wx");
@@ -209,11 +209,6 @@ export class LocalFolder {
   private toDiskPath(relativePath: string): string {
     return join(this.folderPath, relativePath);
   }
-}
-
-/** False for a dot path, which each device keeps for itself, and for a path that could leave the folder. */
-export function isSyncablePath(relativePath: string): boolean {
-  return relativePath.split("/").every((pathPart) => pathPart !== "" && !pathPart.startsWith("."));
 }
 
 export function isSameStamp(first: FileStamp, second: FileStamp): boolean {

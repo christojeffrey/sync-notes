@@ -1,4 +1,4 @@
-import { type DeviceCredentials, FOLDER_DOC_NAME, getFilePaths } from "@obsidian-collab/protocol";
+import { type DeviceCredentials, FOLDER_DOC_NAME, getFilePaths } from "@sync-notes/protocol";
 import * as Y from "yjs";
 import { type ConnectionStatus, SyncConnection } from "./sync-connection";
 
@@ -29,7 +29,7 @@ export class ServerFileIds {
           }
         },
       };
-      this.connection = new SyncConnection(this.serverUrls, this.credentials, events, "receive");
+      this.connection = new SyncConnection(this.serverUrls, this.credentials, events, "downloadOnly");
       this.connection.addDoc(FOLDER_DOC_NAME, folderDoc);
       this.connection.connect();
     });

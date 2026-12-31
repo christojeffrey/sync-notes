@@ -8,18 +8,18 @@ import {
   readDevice,
   removeFile,
   restartKilledApp,
-  restartRelay,
+  restartServer,
   shareFiles,
   startSync,
   toFileContent,
-  useTestRelay,
+  useTestServer,
   waitForAll,
   waitForDevice,
   waitUntil,
 } from "./devices";
 import { network } from "./fake-obsidian";
 
-useTestRelay();
+useTestServer();
 
 test("a new attachment that was cut off by a kill is written again and does not spread", async () => {
   const files = { "Photo.png": "all the bytes of the photo" };
@@ -65,7 +65,7 @@ test("an attachment change that failed to download arrives after a reconnect", a
   await waitUntil(() => phone.statuses.at(-1)?.kind === "filesFailed");
   network.beforeRequest = async () => {};
 
-  await restartRelay();
+  await restartServer();
 
   await waitForAll([laptop, phone], { "Board.canvas": "Second" });
 });
@@ -168,17 +168,17 @@ test("a note and an attachment that share a new folder both arrive in the first 
 test("an attachment whose device loses its connection right after the upload keeps both versions", async () => {
   const laptop = await shareFiles({ "pic.png": "old" });
   const phone = await joinDevice();
-  let isRelayRestarted = false;
+  let isServerRestarted = false;
   network.changeResponse = (bytes) => {
-    if (!isRelayRestarted) {
-      isRelayRestarted = true;
-      void restartRelay();
+    if (!isServerRestarted) {
+      isServerRestarted = true;
+      void restartServer();
     }
     return bytes;
   };
 
   await editFile(laptop, "pic.png", "from laptop");
-  await waitUntil(() => isRelayRestarted);
+  await waitUntil(() => isServerRestarted);
   await editFile(phone, "pic.png", "from phone");
 
   const haveBoth = () => [laptop, phone].every((device) => Object.keys(readDevice(device)).length === 2);

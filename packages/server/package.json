@@ -1,11 +1,11 @@
 {
-  "name": "@obsidian-collab/server",
+  "name": "@sync-notes/server",
   "private": true,
   "type": "module",
   "scripts": {
     "start": "bun src/main.ts"
   },
   "dependencies": {
-    "@obsidian-collab/protocol": "workspace:*"
+    "@sync-notes/protocol": "workspace:*"
   }
 }

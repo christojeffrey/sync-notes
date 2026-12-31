@@ -19,7 +19,7 @@ import {
   encodeSyncStep1Frame,
   getNoteText,
   provePassword,
-} from "@obsidian-collab/protocol";
+} from "@sync-notes/protocol";
 import { startSyncServer } from "./sync-server";
 
 const PASSWORD = "test-password";
@@ -40,7 +40,7 @@ afterEach(() => {
 });
 
 function makeBlobFolder(): string {
-  const blobFolderPath = mkdtempSync(join(tmpdir(), "collab-blobs-"));
+  const blobFolderPath = mkdtempSync(join(tmpdir(), "sync-notes-blobs-"));
   blobFolderPaths.push(blobFolderPath);
   return blobFolderPath;
 }
@@ -224,6 +224,28 @@ test("an attachment uploaded by one device downloads with the same bytes on anot
   expect(new Uint8Array(await downloadResponse.arrayBuffer())).toEqual(imageBytes);
 });
 
+test("an attachment upload that pauses for longer than ten seconds still arrives", async () => {
+  const port = startServer();
+  const { blobToken } = await connectDevice(port, PASSWORD).whenAccepted;
+  const imageBytes = new Uint8Array(1000).fill(7);
+  const hash = hashBytes(imageBytes);
+  const requestHead = [`PUT /blobs/${hash} HTTP/1.1`, "Host: localhost", `Authorization: Bearer ${blobToken}`, "Content-Length: 1000", "", ""];
+  const connection = connect(port, "localhost");
+  const whenAnswered = new Promise<string>((resolve) => {
+    connection.on("data", (answer) => resolve(answer.toString()));
+    connection.on("close", () => resolve("closed without an answer"));
+  });
+
+  connection.write(requestHead.join("\r\n"));
+  connection.write(imageBytes.subarray(0, 500));
+  await Bun.sleep(16_000);
+  connection.write(imageBytes.subarray(500));
+  const answer = await whenAnswered;
+  connection.destroy();
+
+  expect(answer).toStartWith("HTTP/1.1 204");
+}, 30_000);
+
 test("an attachment upload with a wrong token is refused and stores nothing", async () => {
   const port = startServer();
   const { blobToken } = await connectDevice(port, PASSWORD).whenAccepted;
@@ -339,7 +361,7 @@ test("a device that reads too slowly is disconnected, so it does not miss a drop
   const whenEnded = new Promise<void>((resolve) => slowSocket.on("close", () => resolve()));
   slowSocket.on("error", () => {});
   slowSocket.write(
-    `GET / HTTP/1.1\r\nHost: relay\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Protocol: ${SYNC_SUBPROTOCOL}\r\n` +
+    `GET / HTTP/1.1\r\nHost: server\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Protocol: ${SYNC_SUBPROTOCOL}\r\n` +
       "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
   );
   await new Promise<void>((resolve) => slowSocket.once("data", () => resolve()));

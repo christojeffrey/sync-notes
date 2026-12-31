@@ -1,25 +1,25 @@
 import { expect, test } from "bun:test";
 import {
-  clearRelay,
+  clearServer,
   closeApp,
   editFile,
   joinDevice,
   makeDevice,
   makeNotes,
   readDevice,
-  readRelay,
+  readServer,
   readTrash,
   removeFile,
   shareFiles,
   startSync,
-  useTestRelay,
+  useTestServer,
   waitForAll,
-  waitForRelay,
+  waitForServer,
   waitUntil,
 } from "./devices";
 import { Notice } from "./fake-obsidian";
 
-useTestRelay();
+useTestServer();
 
 test("a note that was deleted while the app was closed is deleted on the other devices", async () => {
   const laptop = await shareFiles({ "Keep.md": "Keep", "Remove.md": "Remove" });
@@ -70,9 +70,9 @@ test("two notes that two devices created at one path while they were closed both
   startSync(phone);
   await waitUntil(() => Object.keys(readDevice(laptop)).length === 3 && Bun.deepEquals(readDevice(laptop), readDevice(phone)));
 
-  expect(Object.keys(readRelay()).sort()).toEqual(["Keep.md", "New (conflict).md", "New.md"]);
-  expect(Object.values(readRelay()).sort()).toEqual(["From the laptop", "From the phone", "Keep"]);
-  await waitForAll([laptop, phone], readRelay());
+  expect(Object.keys(readServer()).sort()).toEqual(["Keep.md", "New (conflict).md", "New.md"]);
+  expect(Object.values(readServer()).sort()).toEqual(["From the laptop", "From the phone", "Keep"]);
+  await waitForAll([laptop, phone], readServer());
 });
 
 test("a folder of many notes that was renamed while the app was closed is renamed on the other devices", async () => {
@@ -131,7 +131,7 @@ test("a note edited while the app was closed survives a delete on another device
   await closeApp(phone);
   phone.vault.putFile("Plan.md", "First and second");
   await removeFile(laptop, "Plan.md");
-  await waitForRelay({ "Keep.md": "Keep" });
+  await waitForServer({ "Keep.md": "Keep" });
 
   startSync(phone);
 
@@ -143,7 +143,7 @@ test("a note that another program already updated on disk does not get its text 
   const phone = await joinDevice();
   await closeApp(phone);
   await editFile(laptop, "Plan.md", "First. Second.");
-  await waitForRelay({ "Plan.md": "First. Second." });
+  await waitForServer({ "Plan.md": "First. Second." });
   phone.vault.putFile("Plan.md", "First. Second.");
 
   startSync(phone);
@@ -163,7 +163,7 @@ test("a device whose local sync state is gone is refused and duplicates nothing"
   await waitUntil(() => phone.statuses.at(-1)?.kind === "joinRefused");
 
   expect(phone.statuses.at(-1)).toEqual({ kind: "joinRefused" });
-  expect(readRelay()).toEqual(notes);
+  expect(readServer()).toEqual(notes);
   expect(readDevice(phone)).toEqual(notes);
 });
 
@@ -176,16 +176,16 @@ test("a device with its own files is refused and changes nothing", async () => {
   await waitUntil(() => phone.statuses.at(-1)?.kind === "joinRefused");
 
   expect(Notice.messages).toEqual([expect.stringContaining("must have no files on this device")]);
-  expect(readRelay()).toEqual(notes);
+  expect(readServer()).toEqual(notes);
   expect(readDevice(phone)).toEqual({ "Mine.md": "Mine" });
 });
 
-test("a relay that lost its data gets the notes back from a device", async () => {
+test("a server that lost its data gets the notes back from a device", async () => {
   const notes = makeNotes(10);
   const laptop = await shareFiles(notes);
   await closeApp(laptop);
   await Bun.sleep(50);
-  clearRelay();
+  clearServer();
 
   startSync(laptop);
 
@@ -202,6 +202,6 @@ test("a note that disappears while the app starts does not stop the sync of the 
   laptop.vault.removeFile("Projects/Note 8.md");
   await laptop.vault.create("New.md", "New");
 
-  await waitUntil(() => readRelay()["New.md"] === "New");
-  expect(readRelay()["New.md"]).toBe("New");
+  await waitUntil(() => readServer()["New.md"] === "New");
+  expect(readServer()["New.md"]).toBe("New");
 });

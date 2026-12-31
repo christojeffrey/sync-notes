@@ -6,13 +6,13 @@ import type SyncNotesPlugin from "./main";
 export type SyncNotesSettings = {
   /** Tried in this order. */
   serverUrls: string[];
-  /** The public key of the relay that has the notes, or null before the first address. */
+  /** The public key of the server that has the notes, or null before the first address. */
   serverKey: string | null;
   /** Devices with the same vault name sync the same notes. */
   vaultName: string;
   deviceName: string;
   folderPath: string;
-  isReceiveOnly: boolean;
+  isDownloadOnly: boolean;
 };
 
 export const DEFAULT_SETTINGS: SyncNotesSettings = {
@@ -21,8 +21,18 @@ export const DEFAULT_SETTINGS: SyncNotesSettings = {
   vaultName: "",
   deviceName: "",
   folderPath: "",
-  isReceiveOnly: false,
+  isDownloadOnly: false,
 };
+
+type SavedSettings = Partial<SyncNotesSettings> & {
+  /** The name of isDownloadOnly up to version 0.1.1. */
+  isReceiveOnly?: boolean;
+};
+
+export function readSavedSettings(savedData: SavedSettings | null): SyncNotesSettings {
+  const { isReceiveOnly = false, ...savedSettings } = savedData ?? {};
+  return { ...DEFAULT_SETTINGS, isDownloadOnly: isReceiveOnly, ...savedSettings };
+}
 
 export class SyncNotesSettingTab extends PluginSettingTab {
   private statusSetting: Setting | null = null;
@@ -115,8 +125,8 @@ export class SyncNotesSettingTab extends PluginSettingTab {
       .setName("Download only")
       .setDesc("Gets every change from the other devices and sends none.")
       .addToggle((toggle) =>
-        toggle.setValue(settings.isReceiveOnly).onChange(async (value) => {
-          settings.isReceiveOnly = value;
+        toggle.setValue(settings.isDownloadOnly).onChange(async (value) => {
+          settings.isDownloadOnly = value;
           await this.plugin.saveSettingsAndRestartSync();
         }),
       );

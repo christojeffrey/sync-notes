@@ -1,4 +1,4 @@
-import { type DiskChange, isNotePath } from "@obsidian-collab/protocol";
+import { type DiskChange, isNotePath } from "@sync-notes/protocol";
 import type { BlobTransfer } from "./blob-transfer";
 import type { LocalChangeSender } from "./local-change-sender";
 import type { LocalFile, LocalFileRecords } from "./local-file-records";
@@ -12,7 +12,7 @@ export type LocalFileWriterOptions = {
   syncedDocs: SyncedDocs;
   diskQueue: WorkQueue;
   blobTransfer: BlobTransfer;
-  /** Null on a receive-only device. A file that changed on that device then stays as it is. */
+  /** Null on a download-only device. A file that changed on that device then stays as it is. */
   localChangeSender: LocalChangeSender | null;
   onDownloadWaiting: (fileId: string) => void;
 };

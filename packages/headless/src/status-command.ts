@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
-import { describeConnectionFailure } from "@obsidian-collab/plugin/src/connection-failure";
+import { describeCount } from "@sync-notes/protocol";
+import { describeConnectionFailure } from "@sync-notes/plugin/src/connection-failure";
 import { type ServiceState, readServiceState, toServiceName } from "./background-service";
 import { type ServiceStatus, readServiceStatus } from "./service-status";
 import { type SyncedFolder, listSyncedFolders, toFolderId } from "./synced-folder";
@@ -64,7 +65,7 @@ function describeService(serviceState: ServiceState, serviceStatus: ServiceStatu
     case "syncing":
       return { title: "Syncing", noteText: `${serviceStatus.receivedNoteCount} of ${serviceStatus.noteCount} notes`, problems: [] };
     case "synced":
-      return { title: "Connected", noteText: serviceStatus.noteCount === 1 ? "1 note" : `${serviceStatus.noteCount} notes`, problems: serviceStatus.problems };
+      return { title: "Connected", noteText: describeCount(serviceStatus.noteCount, "note"), problems: serviceStatus.problems };
     default:
       return { title: "Not connected", noteText: "", problems: [describeConnectionFailure(serviceStatus!.kind)] };
   }

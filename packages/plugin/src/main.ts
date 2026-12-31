@@ -1,9 +1,9 @@
 import { Notice, Plugin } from "obsidian";
-import { SETUP_LINK_ACTION } from "@obsidian-collab/protocol";
+import { SETUP_LINK_ACTION } from "@sync-notes/protocol";
 import { EditorBindings } from "./editor-binding";
 import { FolderSync } from "./folder-sync";
-import { readSetupLink } from "./relay-finder";
-import { DEFAULT_SETTINGS, SyncNotesSettingTab, type SyncNotesSettings, readDeviceName } from "./settings";
+import { readSetupLink } from "./server-finder";
+import { DEFAULT_SETTINGS, SyncNotesSettingTab, type SyncNotesSettings, readDeviceName, readSavedSettings } from "./settings";
 import { type StatusText, describeMissingSetup, describeSyncStatus } from "./status-text";
 
 const PASSWORD_ID = "sync-notes-password";
@@ -21,7 +21,7 @@ export default class SyncNotesPlugin extends Plugin {
   onStatusChange: () => void = () => {};
 
   async onload(): Promise<void> {
-    this.settings = { ...DEFAULT_SETTINGS, ...((await this.loadData()) as Partial<SyncNotesSettings> | null) };
+    this.settings = readSavedSettings(await this.loadData());
     if (this.settings.serverKey === null) {
       // Only the form for a new address saves the key. An address from an older version has none, and any server could answer there.
       this.settings.serverUrls = [];
@@ -74,8 +74,8 @@ export default class SyncNotesPlugin extends Plugin {
     this.app.secretStorage.setSecret(PASSWORD_ID, password);
   }
 
-  private showSetupLink(relayUrl: string | undefined): void {
-    const serverUrl = readSetupLink(relayUrl);
+  private showSetupLink(linkedUrl: string | undefined): void {
+    const serverUrl = readSetupLink(linkedUrl);
     if (serverUrl === null) {
       new Notice("Sync Notes: this setup link does not lead to a server on Tailscale.");
       return;

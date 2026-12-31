@@ -1,15 +1,15 @@
 {
-  "name": "@obsidian-collab/headless",
+  "name": "@sync-notes/headless",
   "private": true,
   "type": "module",
   "bin": {
     "sync-notes": "./src/sync-notes.ts"
   },
   "dependencies": {
-    "@obsidian-collab/plugin": "workspace:*",
-    "@obsidian-collab/protocol": "workspace:*"
+    "@sync-notes/plugin": "workspace:*",
+    "@sync-notes/protocol": "workspace:*"
   },
   "devDependencies": {
-    "@obsidian-collab/server": "workspace:*"
+    "@sync-notes/server": "workspace:*"
   }
 }

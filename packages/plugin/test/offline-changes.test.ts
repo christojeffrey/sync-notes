@@ -7,22 +7,23 @@ import {
   makeNotes,
   moveFile,
   readDevice,
-  readRelay,
+  readServer,
   readTrash,
   removeFile,
   restartKilledApp,
   shareFiles,
   startSync,
-  useTestRelay,
+  useTestServer,
   waitForAll,
   waitForDevice,
-  waitForRelay,
+  waitForServer,
   waitUntil,
+  waitUntilEditsConfirmed,
 } from "./devices";
 
-useTestRelay();
+useTestServer();
 
-/** Restarts the app with no route to the relay, and returns a function that restarts it with one. */
+/** Restarts the app with no route to the server, and returns a function that restarts it with one. */
 async function goOffline(device: Device): Promise<() => Promise<void>> {
   const { serverUrls } = device.settings;
   await closeApp(device);
@@ -38,7 +39,7 @@ async function goOffline(device: Device): Promise<() => Promise<void>> {
 
 /** Closes the app when it has the new text of Plan.md in its database and not in the file yet. */
 async function closeBeforeWrite(device: Device, newText: string): Promise<void> {
-  await waitUntil(() => readRelay()["Plan.md"] === newText);
+  await waitUntil(() => readServer()["Plan.md"] === newText);
   await Bun.sleep(100);
   await closeApp(device);
   expect(readDevice(device)["Plan.md"]).not.toBe(newText);
@@ -50,7 +51,7 @@ test("an edit made offline wins over a delete on another device", async () => {
   const goOnline = await goOffline(phone);
   await editFile(phone, "Plan.md", "First and second");
   await removeFile(laptop, "Plan.md");
-  await waitForRelay({ "Keep.md": "Keep" });
+  await waitForServer({ "Keep.md": "Keep" });
 
   await goOnline();
 
@@ -66,7 +67,7 @@ test("text typed offline in an open note wins over a delete on another device", 
   await editFile(phone, "Plan.md", "First and second");
   await Bun.sleep(100);
   await removeFile(laptop, "Plan.md");
-  await waitForRelay({ "Keep.md": "Keep" });
+  await waitForServer({ "Keep.md": "Keep" });
 
   await goOnline();
 
@@ -84,18 +85,18 @@ test("text typed offline wins over a delete when Obsidian never saved it and the
   await restartKilledApp(phone);
   await waitUntil(() => readDevice(phone)["Plan.md"] === "First and second");
   await removeFile(laptop, "Plan.md");
-  await waitForRelay({ "Keep.md": "Keep" });
+  await waitForServer({ "Keep.md": "Keep" });
 
   await goOnline();
 
   await waitForAll([laptop, phone], { "Plan.md": "First and second", "Keep.md": "Keep" });
 });
 
-for (const isReceiveOnly of [false, true]) {
-  const deviceName = isReceiveOnly ? "receive-only device" : "device";
+for (const isDownloadOnly of [false, true]) {
+  const deviceName = isDownloadOnly ? "download-only device" : "device";
   test(`a ${deviceName} that closed before it wrote the edit of another device follows a later delete`, async () => {
     const laptop = await shareFiles({ "Plan.md": "First", "Keep.md": "Keep" });
-    const phone = await joinDevice({ isReceiveOnly });
+    const phone = await joinDevice({ isDownloadOnly });
     await editFile(laptop, "Plan.md", "First and second");
     await closeBeforeWrite(phone, "First and second");
     startSync(phone);
@@ -113,7 +114,7 @@ test("a note that another device edited and then deleted while this one was clos
   await editFile(laptop, "Plan.md", "First and second");
   await closeBeforeWrite(phone, "First and second");
   await removeFile(laptop, "Plan.md");
-  await waitForRelay({ "Keep.md": "Keep" });
+  await waitForServer({ "Keep.md": "Keep" });
 
   startSync(phone);
 
@@ -147,7 +148,7 @@ test("text typed offline in an open note merges once with an edit of another dev
   await editFile(phone, "Plan.md", "one two three four");
   await Bun.sleep(100);
   await editFile(laptop, "Plan.md", "ONE two three");
-  await waitForRelay({ "Plan.md": "ONE two three" });
+  await waitForServer({ "Plan.md": "ONE two three" });
 
   await goOnline();
 
@@ -160,7 +161,7 @@ test("a delete made offline does not win over an edit of another device", async 
   const goOnline = await goOffline(phone);
   await removeFile(phone, "Plan.md");
   await editFile(laptop, "Plan.md", "First and second");
-  await waitForRelay({ "Plan.md": "First and second", "Keep.md": "Keep" });
+  await waitForServer({ "Plan.md": "First and second", "Keep.md": "Keep" });
 
   await goOnline();
 
@@ -174,6 +175,7 @@ test("deletes, renames and new notes made offline reach the other device", async
   await removeFile(phone, "Remove.md");
   await moveFile(phone, "Old.md", "New.md");
   await phone.vault.create("Added.md", "Added");
+  await waitUntilEditsConfirmed(laptop);
 
   await goOnline();
 
@@ -187,7 +189,7 @@ test("an attachment renamed offline and deleted on another device stays on both"
   const goOnline = await goOffline(phone);
   await moveFile(phone, "pic.png", "new.png");
   await removeFile(laptop, "pic.png");
-  await waitForRelay({ "Keep.md": "Keep" });
+  await waitForServer({ "Keep.md": "Keep" });
 
   await goOnline();
 
@@ -247,7 +249,7 @@ test("a note renamed offline before Obsidian saved the typed text merges once wi
   await moveFile(phone, "Plan.md", "Ideas.md");
   await editFile(phone, "Ideas.md", "First and second");
   await editFile(laptop, "Plan.md", "Zero First");
-  await waitForRelay({ "Plan.md": "Zero First", "Keep.md": "Keep" });
+  await waitForServer({ "Plan.md": "Zero First", "Keep.md": "Keep" });
 
   await goOnline();
 
@@ -263,8 +265,7 @@ test("a note deleted offline before Obsidian saved the typed text stays deleted 
   noteText.insert(noteText.length, " and second");
   await removeFile(phone, "Plan.md");
   phone.folderSync!.closeInEditor(fileId);
-  // Until the relay confirms the laptop's own first text of the note, the laptop keeps the note.
-  await Bun.sleep(500);
+  await waitUntilEditsConfirmed(laptop);
 
   await goOnline();
 

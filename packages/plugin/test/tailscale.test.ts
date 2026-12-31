@@ -1,9 +1,9 @@
 import { expect, spyOn, test } from "bun:test";
 import type { App, PluginManifest } from "obsidian";
-import { SyncNotesPlugin, findRelayUrls, useTestRelay } from "./devices";
+import { SyncNotesPlugin, findServerUrls, useTestServer } from "./devices";
 import { Notice } from "./fake-obsidian";
 
-useTestRelay();
+useTestServer();
 
 const OWN_USER = 1;
 
@@ -24,7 +24,7 @@ function openSetupLink(plugin: InstanceType<typeof SyncNotesPlugin>, relay: stri
   protocolHandlers.get("sync-notes-setup")!({ relay });
 }
 
-test("only an online device of the same account that answers as a relay is found", async () => {
+test("only an online device of the same account that answers as a server is found", async () => {
   const askedHosts: string[] = [];
   const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (url: string) => {
     const { hostname } = new URL(url);
@@ -33,7 +33,7 @@ test("only an online device of the same account that answers as a relay is found
   }) as unknown as typeof fetch);
   const makeTailscaleDevice = (name: string, UserID = OWN_USER, Online = true) => ({ DNSName: `${name}.example.ts.net.`, UserID, Online });
 
-  const relayUrls = await findRelayUrls(async () => ({
+  const serverUrls = await findServerUrls(async () => ({
     Self: makeTailscaleDevice("mac"),
     Peer: {
       a: makeTailscaleDevice("pi"),
@@ -44,7 +44,7 @@ test("only an online device of the same account that answers as a relay is found
   }));
   fetchSpy.mockRestore();
 
-  expect(relayUrls).toEqual(["ws://pi.example.ts.net:8787"]);
+  expect(serverUrls).toEqual(["ws://pi.example.ts.net:8787"]);
   expect(askedHosts.sort()).toEqual(["pi.example.ts.net", "printer.example.ts.net"]);
 });
 

@@ -1,9 +1,9 @@
 import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
-import { type DeviceCredentials, RELAY_ANSWER, RELAY_CHECK_PATH, RELAY_PORT, toVaultId } from "@obsidian-collab/protocol";
-import { checkServer, describeServerAddress, readServerAddress } from "@obsidian-collab/plugin/src/server-address";
-import { ServerFileIds } from "@obsidian-collab/plugin/src/server-file-ids";
-import { listOwnDeviceHosts } from "@obsidian-collab/plugin/src/tailscale-devices";
+import { type DeviceCredentials, SERVER_PORT, describeCount, findServerUrlsAmong, toVaultId } from "@sync-notes/protocol";
+import { checkServer, describeServerAddress, readServerAddress } from "@sync-notes/plugin/src/server-address";
+import { ServerFileIds } from "@sync-notes/plugin/src/server-file-ids";
+import { listOwnDeviceHosts } from "@sync-notes/plugin/src/tailscale-devices";
 import { CommandError } from "./command-error";
 import { LocalFolder } from "./local-folder";
 import { SyncedFileStore } from "./synced-file-store";
@@ -29,7 +29,10 @@ export type FoundServers = { localUrls: string[]; tailscaleUrls: string[] };
 /** Looks on this computer and on the other Tailscale devices of the same account. */
 export async function findServers(): Promise<FoundServers> {
   const tailscaleHosts = await listOwnDeviceHosts(() => Bun.$`tailscale status --json`.quiet().json()).catch(() => []);
-  const [localUrls, tailscaleUrls] = await Promise.all([findRelayUrls([`localhost:${RELAY_PORT}`]), findRelayUrls(tailscaleHosts)]);
+  const [localUrls, tailscaleUrls] = await Promise.all([
+    findServerUrlsAmong([`localhost:${SERVER_PORT}`], readPage),
+    findServerUrlsAmong(tailscaleHosts, readPage),
+  ]);
   return { localUrls, tailscaleUrls };
 }
 
@@ -97,7 +100,7 @@ export async function chooseSyncStart(syncedFolder: SyncedFolder, previousFolder
     return "startAgain";
   }
   terminal.print();
-  terminal.print(`The server already has ${countFiles(serverFileIds.size)} for "${syncedFolder.vaultName}", and this folder has ${countFiles(localFileCount)}.`);
+  terminal.print(`The server already has ${describeCount(serverFileIds.size, "file")} for "${syncedFolder.vaultName}", and this folder has ${describeCount(localFileCount, "file")}.`);
   terminal.print("When you combine them, a file that differs is kept twice.");
   return (await terminal.confirm("Combine them?")) ? "startAgain" : null;
 }
@@ -124,20 +127,7 @@ function listSyncedFileIds(folderPath: string): string[] {
   return fileIds;
 }
 
-async function findRelayUrls(hosts: string[]): Promise<string[]> {
-  const areRelays = await Promise.all(hosts.map(isRelay));
-  return hosts.filter((_host, index) => areRelays[index]).map((host) => `ws://${host}`);
-}
-
-async function isRelay(host: string): Promise<boolean> {
-  try {
-    const response = await fetch(`http://${host}${RELAY_CHECK_PATH}`, { signal: AbortSignal.timeout(SEARCH_TIMEOUT_MILLIS) });
-    return (await response.text()) === RELAY_ANSWER;
-  } catch {
-    return false;
-  }
-}
-
-function countFiles(fileCount: number): string {
-  return fileCount === 1 ? "1 file" : `${fileCount} files`;
+async function readPage(url: string): Promise<string> {
+  const response = await fetch(url, { signal: AbortSignal.timeout(SEARCH_TIMEOUT_MILLIS) });
+  return response.text();
 }

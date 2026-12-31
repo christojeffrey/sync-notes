@@ -3,11 +3,11 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { RELAY_ANSWER } from "@obsidian-collab/protocol";
+import { SERVER_ANSWER } from "@sync-notes/protocol";
 import { startSyncServer } from "./sync-server";
 
 test("the setup page has a link at the Tailscale name, and the address to type at any other one", async () => {
-  const blobFolderPath = mkdtempSync(join(tmpdir(), "collab-setup-"));
+  const blobFolderPath = mkdtempSync(join(tmpdir(), "sync-notes-setup-"));
   const server = startSyncServer({ port: 0, password: "test-password", database: new Database(":memory:"), blobFolderPath });
   const readPage = (Host: string) => fetch(`http://localhost:${server.port}/`, { headers: { Host } }).then((response) => response.text());
 
@@ -17,7 +17,7 @@ test("the setup page has a link at the Tailscale name, and the address to type a
   await server.stop(true);
   rmSync(blobFolderPath, { recursive: true });
 
-  expect(check).toBe(RELAY_ANSWER);
+  expect(check).toBe(SERVER_ANSWER);
   expect(tailscalePage).toContain('href="obsidian://sync-notes-setup?relay=ws%3A%2F%2Fpi.example.ts.net%3A8787"');
   expect(homePage).not.toContain("obsidian://");
   expect(homePage).toContain("192.168.1.20:8787");

@@ -14,7 +14,7 @@ bun install
 cd packages/headless && bun link
 ```
 
-Keep the repository where it is, because the command runs from there. After you move it, run `bun link` and `sync-notes on` again.
+Keep the repository where it is, because the command runs from there. After you move it, run `bun link`, `sync-notes off` and `sync-notes on`. After an update, run `sync-notes off` and `sync-notes on`, because `on` does not restart a sync that already runs.
 
 ## Connect a folder
 

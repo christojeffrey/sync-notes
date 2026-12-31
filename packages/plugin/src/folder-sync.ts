@@ -9,7 +9,7 @@ import {
   toVaultId,
   planDiskChanges,
   renamePathCollisions,
-} from "@obsidian-collab/protocol";
+} from "@sync-notes/protocol";
 import { LocalChangeSender } from "./local-change-sender";
 import { LocalFileRecords } from "./local-file-records";
 import { LocalFileWriter } from "./local-file-writer";
@@ -43,7 +43,7 @@ export type SyncStatus =
   | { kind: "joinRefused" };
 
 /**
- * Keeps the files of one vault folder, or of the whole vault, equal to the folder doc, the note docs and the relay's blobs.
+ * Keeps the files of one vault folder, or of the whole vault, equal to the folder doc, the note docs and the server's blobs.
  * It decides when to sync what: LocalChangeSender does the work from the disk to the docs, and LocalFileWriter the other way.
  */
 export class FolderSync {
@@ -54,7 +54,7 @@ export class FolderSync {
   private readonly syncedDocs: SyncedDocs;
   private readonly localFolder: LocalFolder;
   private readonly localFileRecords: LocalFileRecords;
-  /** Null on a receive-only device. */
+  /** Null on a download-only device. */
   private readonly localChangeSender: LocalChangeSender | null;
   private readonly localFileWriter: LocalFileWriter;
   /** Every read and write of the vault runs here, so none of them sees a half-finished change of another. */
@@ -70,7 +70,7 @@ export class FolderSync {
   /** True when something changed after the waiting disk plan was queued, so another plan must follow it. */
   private isDiskPlanOutdated = false;
   private isStopped = false;
-  /** Null while this device is not connected to the relay. */
+  /** Null while this device is not connected to the server. */
   private connectedServerUrl: string | null = null;
   private readonly undownloadedFileIds = new Set<string>();
   private runningUploadCount = 0;
@@ -81,17 +81,17 @@ export class FolderSync {
     this.app = options.app;
     // The settings tab changes its object on each keystroke, also when the person never clicks Connect.
     this.settings = { ...options.settings };
-    const { serverUrls, serverKey, vaultName, folderPath, isReceiveOnly } = this.settings;
+    const { serverUrls, serverKey, vaultName, folderPath, isDownloadOnly } = this.settings;
     const credentials = { vaultName, password: options.password, serverKey };
     this.serverFileIds = new ServerFileIds(serverUrls, credentials, (status) => this.applyConnectionStatus(status));
     this.connection = new SyncConnection(
       serverUrls,
       credentials,
       {
-        onDocSynced: (docName, hasRelayEveryEdit) => this.applyRelayState(docName, hasRelayEveryEdit),
+        onDocSynced: (docName, hasServerEveryEdit) => this.applyServerState(docName, hasServerEveryEdit),
         onStatusChange: (status) => this.applyConnectionStatus(status),
       },
-      isReceiveOnly ? "receive" : "sendAndReceive",
+      isDownloadOnly ? "downloadOnly" : "sendAndReceive",
     );
     this.syncedDocs = new SyncedDocs({
       connection: this.connection,
@@ -108,7 +108,7 @@ export class FolderSync {
       diskQueue: this.diskQueue,
       blobTransfer: this.blobTransfer,
     };
-    this.localChangeSender = isReceiveOnly
+    this.localChangeSender = isDownloadOnly
       ? null
       : new LocalChangeSender({
           ...sharedOptions,
@@ -173,7 +173,7 @@ export class FolderSync {
   canOpenInEditor(fileId: string, editorText: string): boolean {
     const savedText = this.localFileRecords.getFile(fileId)?.content;
     const syncedText = this.syncedDocs.getContent(fileId);
-    if (this.settings.isReceiveOnly || savedText === undefined || syncedText === undefined) {
+    if (this.settings.isDownloadOnly || savedText === undefined || syncedText === undefined) {
       return false;
     }
     return [savedText, syncedText].some((text) => toEditorText(text) === editorText);
@@ -245,7 +245,7 @@ export class FolderSync {
     }
   }
 
-  /** Resolves when every file that changed while the plugin did not run is sent, or waits for the relay's version. */
+  /** Resolves when every file that changed while the plugin did not run is sent, or waits for the server's version. */
   private async startFileSync(): Promise<void> {
     this.isSyncingFiles = true;
     this.watchVault();
@@ -308,7 +308,7 @@ export class FolderSync {
     );
   }
 
-  /** The answer of the relay sends the deletes, because it also brings the edits that a dead connection held back. Without a connection the next one does it. */
+  /** The answer of the server sends the deletes, because it also brings the edits that a dead connection held back. Without a connection the next one does it. */
   private scheduleDeletes(): void {
     window.clearTimeout(this.deleteTimer);
     this.deleteTimer = window.setTimeout(() => this.connection.requestDoc(FOLDER_DOC_NAME), DELETE_DELAY_MILLIS);
@@ -327,11 +327,11 @@ export class FolderSync {
     savedChange.catch((error: unknown) => this.markFileFailed(failedFile, error));
   }
 
-  private applyRelayState(docName: string, hasRelayEveryEdit: boolean): void {
+  private applyServerState(docName: string, hasServerEveryEdit: boolean): void {
     const isFirstAnswer = docName !== FOLDER_DOC_NAME && !this.syncedDocs.isNoteReceived(docName);
-    this.syncedDocs.markRelayStateReceived(docName);
+    this.syncedDocs.markServerStateReceived(docName);
     // A note that another device deleted keeps the mark, so that the edit survives the delete.
-    if (hasRelayEveryEdit && this.syncedDocs.hasFile(docName)) {
+    if (hasServerEveryEdit && this.syncedDocs.hasFile(docName)) {
       this.saveRecordChange(docName, this.localFileRecords.confirmEdits(docName));
     } else if (isFirstAnswer && this.localFileRecords.hasUnsentEdit(docName)) {
       this.connection.requestDoc(docName);
@@ -348,7 +348,7 @@ export class FolderSync {
       return;
     }
     void this.runDiskWork(docName, async () => this.localChangeSender?.sendWaitingNote(docName)).then(() => {
-      // The file waited for its text from the relay, or comes back because another device changed it.
+      // The file waited for its text from the server, or comes back because another device changed it.
       if (this.localFileRecords.getFile(docName) === undefined) {
         this.syncDiskToFolderDoc();
       }
@@ -375,7 +375,7 @@ export class FolderSync {
       return;
     }
     this.connectedServerUrl = null;
-    this.syncedDocs.forgetRelayStates();
+    this.syncedDocs.forgetServerStates();
     window.clearTimeout(this.deleteTimer);
     this.undownloadedFileIds.clear();
     this.options.onStatusChange(status);
@@ -405,7 +405,7 @@ export class FolderSync {
       } else if (path !== undefined && isNotePath(path)) {
         this.syncedDocs.loadNoteDoc(fileId);
         if (this.localFileRecords.hasUnsentEdit(fileId)) {
-          // The relay can confirm the text of a new note before the note has a path, and that answer does not count.
+          // The server can confirm the text of a new note before the note has a path, and that answer does not count.
           this.scheduleNoteWrite(fileId);
         }
       }
