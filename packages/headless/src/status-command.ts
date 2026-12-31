@@ -1,6 +1,5 @@
 import { homedir } from "node:os";
-import { describeCount } from "@sync-notes/protocol";
-import { describeConnectionFailure } from "@sync-notes/plugin/src/connection-failure";
+import { describeConnectionFailure, describeCount } from "@sync-notes/protocol";
 import { type ServiceState, readServiceState, toServiceName } from "./background-service";
 import { type ServiceStatus, readServiceStatus } from "./service-status";
 import { type SyncedFolder, listSyncedFolders, toFolderId } from "./synced-folder";

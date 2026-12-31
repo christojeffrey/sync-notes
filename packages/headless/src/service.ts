@@ -12,9 +12,6 @@ import { readSyncedFolder, toDatabasePath, toStatePath } from "./synced-folder";
 /** systemd starts this file for one folder, with the folder id as its argument. It does not start it again after this code. */
 const NEEDS_ATTENTION_EXIT_CODE = 2;
 
-// SyncConnection comes from the plugin and calls window.setTimeout, and Bun has no window.
-Object.assign(globalThis, { window: globalThis });
-
 const folderId = process.argv[2]!;
 const { folderPath, vaultName, password, serverUrls, serverKey, isDownloadOnly } = readSyncedFolder(folderId);
 if (!statSync(folderPath, { throwIfNoEntry: false })?.isDirectory()) {

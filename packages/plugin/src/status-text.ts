@@ -1,7 +1,5 @@
-import { describeCount } from "@sync-notes/protocol";
-import { describeConnectionFailure } from "./connection-failure";
+import { describeConnectionFailure, describeCount, describeServerAddress } from "@sync-notes/protocol";
 import type { SyncStatus } from "./folder-sync";
-import { describeServerAddress } from "./server-address";
 
 export type StatusText = {
   title: string;

@@ -17,16 +17,13 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as Y from "yjs";
-import { SyncConnection } from "@sync-notes/plugin/src/sync-connection";
-import { addFile, deleteFile, findFileId, getAttachmentHashes, getFilePaths, getNoteText, renameFile } from "@sync-notes/protocol";
+import { SyncConnection, addFile, deleteFile, findFileId, getAttachmentHashes, getFilePaths, getNoteText, renameFile } from "@sync-notes/protocol";
 import { startSyncServer } from "@sync-notes/server/src/sync-server";
 import { BlobClient } from "./blob-client";
 import { FolderMirror } from "./folder-mirror";
 import { LocalFolder } from "./local-folder";
 import { SyncLoop } from "./sync-loop";
 import { SyncedFileStore } from "./synced-file-store";
-
-Object.assign(globalThis, { window: globalThis });
 
 const VAULT_NAME = "test";
 const PASSWORD = "test-password";

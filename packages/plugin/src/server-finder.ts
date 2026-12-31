@@ -1,6 +1,5 @@
 import { requestUrl } from "obsidian";
-import { findServerUrlsAmong } from "@sync-notes/protocol";
-import { type TailscaleStatus, listOwnDeviceHosts } from "./tailscale-devices";
+import { type TailscaleStatus, findServerUrlsAmong, listOwnDeviceHosts } from "@sync-notes/protocol";
 
 const CHECK_TIMEOUT_MILLIS = 3000;
 

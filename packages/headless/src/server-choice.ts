@@ -1,9 +1,17 @@
 import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
-import { type DeviceCredentials, SERVER_PORT, describeCount, findServerUrlsAmong, toVaultId } from "@sync-notes/protocol";
-import { checkServer, describeServerAddress, readServerAddress } from "@sync-notes/plugin/src/server-address";
-import { ServerFileIds } from "@sync-notes/plugin/src/server-file-ids";
-import { listOwnDeviceHosts } from "@sync-notes/plugin/src/tailscale-devices";
+import {
+  type DeviceCredentials,
+  SERVER_PORT,
+  ServerFileIds,
+  checkServer,
+  describeCount,
+  describeServerAddress,
+  findServerUrlsAmong,
+  listOwnDeviceHosts,
+  readServerAddress,
+  toVaultId,
+} from "@sync-notes/protocol";
 import { CommandError } from "./command-error";
 import { LocalFolder } from "./local-folder";
 import { SyncedFileStore } from "./synced-file-store";

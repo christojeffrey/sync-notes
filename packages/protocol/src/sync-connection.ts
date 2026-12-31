@@ -2,9 +2,6 @@ import type { Awareness } from "y-protocols/awareness";
 import { applyAwarenessUpdate } from "y-protocols/awareness";
 import type * as Y from "yjs";
 import {
-  type DeviceCredentials,
-  DeviceHandshake,
-  type HandshakeResult,
   MAX_FRAME_BYTES,
   SYNC_SUBPROTOCOL,
   WRONG_PASSWORD_CLOSE_CODE,
@@ -13,7 +10,8 @@ import {
   encodeAwarenessFrame,
   encodeDocUpdateFrame,
   encodeSyncStep1Frame,
-} from "@sync-notes/protocol";
+} from "./frame";
+import { type DeviceCredentials, DeviceHandshake, type HandshakeResult } from "./handshake";
 
 const FIRST_RECONNECT_DELAY_MILLIS = 1000;
 const LONGEST_RECONNECT_DELAY_MILLIS = 30000;
@@ -21,7 +19,7 @@ const LONGEST_RECONNECT_DELAY_MILLIS = 30000;
 const CONNECT_TIMEOUT_MILLIS = 5000;
 
 type HandshakeRefusal = Exclude<HandshakeResult["kind"], "accepted">;
-type AwarenessChange = { added: number[]; updated: number[]; removed: number[] };
+export type AwarenessChange = { added: number[]; updated: number[]; removed: number[] };
 
 export type ConnectionStatus =
   | { kind: "connecting"; serverUrl: string }
@@ -51,12 +49,14 @@ type DocProgress = {
 /** With "downloadOnly" the server gets no doc update from this device, not even one from an earlier session. */
 export type SyncDirection = "sendAndReceive" | "downloadOnly";
 
+type Timer = ReturnType<typeof setTimeout>;
+
 /** One WebSocket to the server that carries every doc of the shared folder. */
 export class SyncConnection {
   private socket: WebSocket | null = null;
   private reconnectDelayMillis = FIRST_RECONNECT_DELAY_MILLIS;
-  private reconnectTimer: number | null = null;
-  private connectTimer: number | null = null;
+  private reconnectTimer: Timer | null = null;
+  private connectTimer: Timer | null = null;
   private serverUrlIndex = 0;
   private isStopped = false;
   /** The server accepts docs only after the handshake. */
@@ -141,7 +141,7 @@ export class SyncConnection {
   disconnect(): void {
     this.isStopped = true;
     if (this.reconnectTimer !== null) {
-      window.clearTimeout(this.reconnectTimer);
+      clearTimeout(this.reconnectTimer);
     }
     this.clearConnectTimer();
     this.socket?.close();
@@ -277,12 +277,12 @@ export class SyncConnection {
   /** Also limits the handshake, because a stranger's computer can accept the connection and then say nothing. */
   private startConnectTimer(socket: WebSocket): void {
     this.clearConnectTimer();
-    this.connectTimer = window.setTimeout(() => socket.close(), CONNECT_TIMEOUT_MILLIS);
+    this.connectTimer = setTimeout(() => socket.close(), CONNECT_TIMEOUT_MILLIS);
   }
 
   private clearConnectTimer(): void {
     if (this.connectTimer !== null) {
-      window.clearTimeout(this.connectTimer);
+      clearTimeout(this.connectTimer);
       this.connectTimer = null;
     }
   }
@@ -291,7 +291,7 @@ export class SyncConnection {
     if (this.isStopped) {
       return;
     }
-    this.reconnectTimer = window.setTimeout(() => this.connect(), this.reconnectDelayMillis);
+    this.reconnectTimer = setTimeout(() => this.connect(), this.reconnectDelayMillis);
     this.reconnectDelayMillis = Math.min(this.reconnectDelayMillis * 2, LONGEST_RECONNECT_DELAY_MILLIS);
   }
 }

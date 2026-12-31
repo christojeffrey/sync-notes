@@ -5,7 +5,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Y from "yjs";
-import { FOLDER_DOC_NAME, addFile, getAttachmentHashes, getFilePaths, getNoteText } from "@sync-notes/protocol";
+import { FOLDER_DOC_NAME, addFile, checkServer, getAttachmentHashes, getFilePaths, getNoteText } from "@sync-notes/protocol";
 import { DocUpdateStore } from "@sync-notes/server/src/doc-update-store";
 import { startSyncServer } from "@sync-notes/server/src/sync-server";
 import type { FolderSync as FolderSyncType, SyncStatus } from "../src/folder-sync";
@@ -19,7 +19,6 @@ export const { FolderSync } = await import("../src/folder-sync");
 export const { EditorBindings } = await import("../src/editor-binding");
 export const { default: SyncNotesPlugin } = await import("../src/main");
 export const { findServerUrls } = await import("../src/server-finder");
-export const { checkServer, describeServerAddress, readServerAddress } = await import("../src/server-address");
 
 export const PASSWORD = "test-password";
 const VAULT_NAME = "test";
