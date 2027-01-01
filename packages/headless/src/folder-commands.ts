@@ -2,10 +2,21 @@ import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
 import { describeServerAddress } from "@sync-notes/protocol";
-import { keepRunningAfterLogout, readServiceState, refuseWithoutSystemd, removeServiceFile, stopService, turnOffService, turnOnService } from "./background-service";
+import {
+  LOGOUT_WARNING,
+  keepRunningAfterLogout,
+  readServiceState,
+  refuseWithoutSystemd,
+  removeServiceFile,
+  restartService,
+  stopService,
+  toFolderService,
+  turnOffService,
+  turnOnService,
+} from "./background-service";
 import { CommandError } from "./command-error";
 import { type FoundServers, type ServerChoice, checkServerUrls, chooseSyncStart, findServers, readServerAddresses } from "./server-choice";
-import { readServiceStatus } from "./service-status";
+import { clearServiceStatus, readServiceStatus } from "./service-status";
 import { listFolderProblems, quotePath, shortenPath } from "./status-command";
 import { type SyncedFolder, forgetSyncState, isInside, listSyncedFolders, removeSyncedFolder, saveSyncedFolder, toFolderId } from "./synced-folder";
 import { LABEL_WIDTH, type Terminal } from "./terminal";
@@ -43,7 +54,7 @@ export async function turnOnFolder(path: string, terminal: Terminal): Promise<vo
 
 export async function turnOffFolder(path: string, terminal: Terminal): Promise<void> {
   const { folderPath, vaultName } = findSyncedFolder(path);
-  await turnOffService(toFolderId(folderPath));
+  await turnOffService(toFolderService(toFolderId(folderPath)));
   terminal.print(`✓ ${vaultName} is off. Your notes and settings stay.`);
   terminal.print();
   terminal.print("Turn it on again:  sync-notes on");
@@ -51,10 +62,10 @@ export async function turnOffFolder(path: string, terminal: Terminal): Promise<v
 
 export async function forgetFolder(path: string, terminal: Terminal): Promise<void> {
   const { folderPath, vaultName } = findSyncedFolder(path);
-  await turnOffService(toFolderId(folderPath));
+  await turnOffService(toFolderService(toFolderId(folderPath)));
   removeSyncedFolder(folderPath);
   if (listSyncedFolders().length === 0) {
-    await removeServiceFile();
+    await removeServiceFile(toFolderService(toFolderId(folderPath)));
   }
   terminal.print(`✓ ${shortenPath(folderPath)} does not sync with ${vaultName} any more. Your notes stay here and on the server.`);
 }
@@ -92,7 +103,7 @@ export async function changeSetting(path: string, setting: string, values: strin
       if (value !== "") {
         throw new CommandError("Run sync-notes set password without the password, and enter it when it asks. Your shell remembers what you type in a command.");
       }
-      await saveChange(syncedFolder, { ...syncedFolder, password: await askNewPassword(terminal) }, terminal);
+      await saveChange(syncedFolder, { ...syncedFolder, password: await terminal.askPassword("Password") }, terminal);
       terminal.print("✓ The password is changed");
       break;
     case "download-only":
@@ -117,16 +128,16 @@ async function saveChange(previousFolder: SyncedFolder, changedFolder: SyncedFol
     throw new CommandError("Nothing changed.");
   }
   const folderId = toFolderId(folderPath);
-  const isOn = (await readServiceState(folderId)) !== "off";
+  const isOn = (await readServiceState(toFolderService(folderId))) !== "off";
   if (isOn) {
-    await stopService(folderId);
+    await stopService(toFolderService(folderId));
   }
   if (syncStart === "startAgain") {
     forgetSyncState(folderPath);
   }
   saveSyncedFolder(checkedFolder);
   if (isOn) {
-    await turnOnService(folderId);
+    await startService(folderId);
   }
 }
 
@@ -147,7 +158,7 @@ async function checkChange(previousFolder: SyncedFolder, changedFolder: SyncedFo
 }
 
 async function askConnection(vaultName: string, serverSearch: Promise<FoundServers>, terminal: Terminal): Promise<Connection> {
-  let password = await askNewPassword(terminal);
+  let password = await terminal.askPassword("Password");
   const { localUrls, tailscaleUrls } = await serverSearch;
   printFoundServers("Found on this computer:", localUrls, terminal);
   printFoundServers("Found on Tailscale:", tailscaleUrls, terminal);
@@ -160,7 +171,7 @@ async function askConnection(vaultName: string, serverSearch: Promise<FoundServe
     }
     terminal.print(describeRefusal(serverChoice));
     if (serverChoice.kind === "wrongPassword") {
-      password = await askNewPassword(terminal);
+      password = await terminal.askPassword("Password");
     } else {
       serverUrls = await askServerUrls(tailscaleUrls, terminal);
     }
@@ -187,14 +198,6 @@ async function askServerUrls(foundServerUrls: string[], terminal: Terminal): Pro
   }
 }
 
-async function askNewPassword(terminal: Terminal): Promise<string> {
-  let password = "";
-  while (password === "") {
-    password = await terminal.askPassword("Password");
-  }
-  return password;
-}
-
 function describeRefusal(serverChoice: Exclude<ServerChoice, { kind: "accepted" }>): string {
   switch (serverChoice.kind) {
     case "wrongPassword":
@@ -206,9 +209,29 @@ function describeRefusal(serverChoice: Exclude<ServerChoice, { kind: "accepted" 
   }
 }
 
+/** Restarts each folder that syncs now. Returns how many that are. */
+export async function restartFolders(terminal: Terminal): Promise<number> {
+  let restartedCount = 0;
+  for (const { folderPath } of listSyncedFolders()) {
+    const folderId = toFolderId(folderPath);
+    if ((await readServiceState(toFolderService(folderId))) !== "off") {
+      clearServiceStatus(folderId);
+      await restartService(toFolderService(folderId));
+      await reportProblems(folderPath, terminal);
+      restartedCount += 1;
+    }
+  }
+  return restartedCount;
+}
+
+async function startService(folderId: string): Promise<void> {
+  clearServiceStatus(folderId);
+  await turnOnService(toFolderService(folderId));
+}
+
 async function startSync(syncedFolder: SyncedFolder, terminal: Terminal): Promise<void> {
   const { folderPath, vaultName } = syncedFolder;
-  await turnOnService(toFolderId(folderPath));
+  await startService(toFolderId(folderPath));
   const isKeptAfterLogout = await keepRunningAfterLogout();
   const hasProblems = await reportProblems(folderPath, terminal);
   if (!hasProblems) {
@@ -216,7 +239,7 @@ async function startSync(syncedFolder: SyncedFolder, terminal: Terminal): Promis
   }
   if (!isKeptAfterLogout) {
     terminal.print();
-    terminal.print("It stops when you log out. To keep it on, and start it after every restart, run:  sudo loginctl enable-linger $USER");
+    terminal.print(LOGOUT_WARNING);
   }
 }
 
@@ -225,7 +248,7 @@ async function reportProblems(folderPath: string, terminal: Terminal): Promise<b
   const syncedFolder = findSyncedFolder(folderPath);
   const folderId = toFolderId(folderPath);
   const deadline = Date.now() + CONNECT_TIMEOUT_MILLIS;
-  while (Date.now() < deadline && (await readServiceState(folderId)) === "running" && ["connecting", undefined].includes(readServiceStatus(folderId)?.kind)) {
+  while (Date.now() < deadline && (await readServiceState(toFolderService(folderId))) === "running" && ["connecting", undefined].includes(readServiceStatus(folderId)?.kind)) {
     await Bun.sleep(CONNECT_CHECK_GAP_MILLIS);
   }
   const problems = await listFolderProblems(syncedFolder);

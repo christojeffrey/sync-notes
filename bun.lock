@@ -24,8 +24,6 @@
       },
       "dependencies": {
         "@sync-notes/protocol": "workspace:*",
-      },
-      "devDependencies": {
         "@sync-notes/server": "workspace:*",
       },
     },

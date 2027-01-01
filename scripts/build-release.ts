@@ -56,8 +56,8 @@ class SyncNotes < Formula
 
   def caveats
     <<~EOS
-      After an upgrade, run this in each synced folder to use the new version:
-        sync-notes off && sync-notes on
+      After an upgrade, use the new version with:
+        sync-notes restart
     EOS
   end
 

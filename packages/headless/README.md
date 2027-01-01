@@ -1,74 +1,47 @@
-# Sync a folder without Obsidian
+# Terminal commands
 
-`sync-notes` keeps a folder on a Linux computer in sync with your other devices, in the background. It needs [Homebrew](https://brew.sh) and systemd, which most Linux computers have.
-
-## Install
+## Update
 
 ```bash
-brew tap christojeffrey/sync-notes https://github.com/christojeffrey/sync-notes
+brew upgrade sync-notes
+sync-notes restart
 ```
 
-```bash
-brew install christojeffrey/sync-notes/sync-notes
-```
-
-To update, run `brew upgrade sync-notes`. Then run `sync-notes off` and `sync-notes on` in each synced folder, because a running sync keeps the old version.
-
-## Connect a folder
-
-```bash
-cd ~/Documents/notes && sync-notes setup
-```
-
-It asks for the vault name, the password and the server addresses, as the plugin does. It suggests the servers that it finds on Tailscale. Enter several addresses in the order in which it should try them.
-
-When both the server and the folder have notes, it asks before it combines them.
-
-## Use it
+## Sync a folder
 
 Run these in the folder. `status` works from anywhere.
 
 | Command | What it does |
 |---|---|
-| `sync-notes status` | Shows every synced folder, and what is wrong with it. |
-| `sync-notes set` | Shows the settings of the folder. |
-| `sync-notes set vault-name Personal` | Syncs the folder with another vault. |
-| `sync-notes set addresses 192.168.1.20 raspberrypi` | Replaces the addresses, first choice first. |
-| `sync-notes set password` | Asks for the new password. |
-| `sync-notes set download-only on` | The folder gets every change and sends none. |
-| `sync-notes off` | Stops the sync, also after a restart. |
-| `sync-notes on` | Starts it again. |
+| `sync-notes setup` | Connects the folder. |
+| `sync-notes status` | Shows every synced folder and its problems. |
+| `sync-notes on` | Starts the sync. |
+| `sync-notes off` | Stops the sync. |
 | `sync-notes remove` | Forgets the folder. Your notes stay. |
 
-A change of the vault name, the addresses or the password is checked with the server first. When the server refuses it, nothing changes.
+## Change a setting
 
-A script can give the answers of `setup`, one on each line of the input.
+| Command | What it does |
+|---|---|
+| `sync-notes set` | Shows the settings. |
+| `sync-notes set vault-name Personal` | Syncs the folder with another vault. |
+| `sync-notes set addresses 192.168.1.20 raspberrypi` | Tries these addresses, in this order. |
+| `sync-notes set password` | Asks for the new password. |
+| `sync-notes set download-only on` | Gets changes, but sends none. |
 
-## What happens in a conflict
+If the server refuses a new value, nothing changes.
 
-- Two edits of one note merge.
-- An attachment that changed on two devices keeps both versions, one as `name (conflict).png`.
-- A local file whose path another device uses for a different file becomes `name (conflict).md`.
-- An edit wins over a delete of the same file.
-- A file that another device deleted goes to `.trash` in the folder, with the last text that the server has.
-- A file that another device emptied keeps a copy of its old content in `.trash`.
-- When all files of the folder are gone (3 or more), they are restored, and nothing is deleted on the other devices.
-- When 2 or more files became empty while the client was stopped, their content is restored.
-- A file from another device whose path is a folder here becomes `name (conflict)` on every device.
+## Run the server
 
-## What does not sync
+| Command | What it does |
+|---|---|
+| `sync-notes server on` | Starts the server. The first time, it asks you to choose a password. |
+| `sync-notes server off` | Stops the server. |
+| `sync-notes server status` | Shows the server's addresses. |
+| `sync-notes server password` | Changes the password. Enter it on each device too. |
 
-- Symbolic links, and everything behind them.
-- A note larger than 16 MB with its edit history, or an attachment larger than 128 MB. `sync-notes status` shows it.
-- A note that is damaged on the server. `sync-notes status` shows it after some time, and the other notes sync.
+## Where the files are
 
-## Undo a mass delete
-
-Run `sync-notes off` in the folder first. Also stop the device that sent the deletes, or it can send them again.
-
-Then move the files from `.trash` back to their old places and run `sync-notes on`. It sends them as new files to every device.
-
-## Where it keeps its data
-
-- `~/.config/sync-notes`: the settings with the password. Only your user can read them.
-- `~/.local/state/sync-notes`: what was synced. Do not restore an older copy of it, because a note that changed since then can get the same text twice.
+- `~/.config/sync-notes`: settings and passwords. Only your user can read them.
+- `~/.local/share/sync-notes`: the server's copy of your notes. Back up this folder while the server is off.
+- `~/.local/state/sync-notes`: what each folder has synced. Don't restore an old copy, because text can then appear twice.

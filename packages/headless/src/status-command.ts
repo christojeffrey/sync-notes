@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { describeConnectionFailure, describeCount } from "@sync-notes/protocol";
-import { type ServiceState, readServiceState, toServiceName } from "./background-service";
+import { type ServiceState, readServiceState, toFolderService } from "./background-service";
 import { type ServiceStatus, readServiceStatus } from "./service-status";
 import { type SyncedFolder, listSyncedFolders, toFolderId } from "./synced-folder";
 
@@ -44,7 +44,7 @@ export function quotePath(path: string): string {
 
 async function readStatusLine(syncedFolder: SyncedFolder): Promise<StatusLine> {
   const folderId = toFolderId(syncedFolder.folderPath);
-  const serviceState = await readServiceState(folderId);
+  const serviceState = await readServiceState(toFolderService(folderId));
   return describeService(serviceState, readServiceStatus(folderId), folderId);
 }
 
@@ -52,13 +52,16 @@ function describeService(serviceState: ServiceState, serviceStatus: ServiceStatu
   if (serviceState === "off") {
     return { title: "Off", noteText: "", problems: [] };
   }
+  // The service writes its reason just before it stops, so systemd can still call it running.
+  if (serviceStatus?.kind === "stopped") {
+    return { title: "Not connected", noteText: "", problems: [serviceStatus.reason] };
+  }
   if (serviceState === "notRunning") {
-    const reason = serviceStatus?.kind === "stopped" ? serviceStatus.reason : `The sync stopped. See why:  journalctl --user -u ${toServiceName(folderId)}`;
+    const reason = `The sync stopped. See why:  journalctl --user -u ${toFolderService(folderId).name}`;
     return { title: "Not connected", noteText: "", problems: [reason] };
   }
   switch (serviceStatus?.kind) {
     case undefined:
-    case "stopped":
     case "connecting":
       return { title: "Connecting", noteText: "", problems: [] };
     case "syncing":
