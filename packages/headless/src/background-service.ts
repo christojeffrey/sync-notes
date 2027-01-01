@@ -1,12 +1,27 @@
-import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { CommandError } from "./command-error";
 import { INSTALL_NAME, RELEASE_VERSION } from "./install-name";
-import { clearServiceStatus } from "./service-status";
 
 const UNIT_FOLDER_PATH = join(homedir(), ".config/systemd/user");
-const UNIT_PATH = join(UNIT_FOLDER_PATH, `${INSTALL_NAME}@.service`);
+
+/** One program that systemd keeps running. */
+export type BackgroundService = {
+  name: string;
+  unitFileName: string;
+  description: string;
+  programArguments: string;
+};
+
+export const SERVER_SERVICE: BackgroundService = {
+  name: `${INSTALL_NAME}-server`,
+  unitFileName: `${INSTALL_NAME}-server.service`,
+  description: "Sync Notes server",
+  programArguments: "run-server",
+};
+
+export const LOGOUT_WARNING = "It stops when you log out. To keep it on, and start it after every restart, run:  sudo loginctl enable-linger $USER";
 
 export type ServiceState = "off" | "running" | "notRunning";
 
@@ -18,33 +33,33 @@ export async function refuseWithoutSystemd(): Promise<void> {
 }
 
 /** Also starts the service again after each restart of the computer. */
-export async function turnOnService(folderId: string): Promise<void> {
-  clearServiceStatus(folderId);
-  // The path of this program changes when the person moves it.
-  if (readUnit() !== makeUnit()) {
-    mkdirSync(UNIT_FOLDER_PATH, { recursive: true });
-    writeFileSync(UNIT_PATH, makeUnit());
-  }
-  await runSystemctl("daemon-reload");
-  await runSystemctl("enable", "--now", toServiceName(folderId));
+export async function turnOnService(service: BackgroundService): Promise<void> {
+  await writeUnit(service);
+  await runSystemctl("enable", "--now", service.name);
 }
 
-export async function turnOffService(folderId: string): Promise<void> {
-  await runSystemctl("disable", "--now", toServiceName(folderId));
+/** A running service keeps the version of the program that it started with. */
+export async function restartService(service: BackgroundService): Promise<void> {
+  await writeUnit(service);
+  await runSystemctl("restart", service.name);
+}
+
+export async function turnOffService({ name }: BackgroundService): Promise<void> {
+  await runSystemctl("disable", "--now", name);
 }
 
 /** The service runs again after a restart of the computer, or with turnOnService. */
-export async function stopService(folderId: string): Promise<void> {
-  await runSystemctl("stop", toServiceName(folderId));
+export async function stopService({ name }: BackgroundService): Promise<void> {
+  await runSystemctl("stop", name);
 }
 
-export async function removeServiceFile(): Promise<void> {
-  rmSync(UNIT_PATH, { force: true });
+export async function removeServiceFile({ unitFileName }: BackgroundService): Promise<void> {
+  rmSync(join(UNIT_FOLDER_PATH, unitFileName), { force: true });
   await runSystemctl("daemon-reload");
 }
 
-export async function readServiceState(folderId: string): Promise<ServiceState> {
-  const output = await runSystemctl("show", toServiceName(folderId), "--property=ActiveState,UnitFileState");
+export async function readServiceState({ name }: BackgroundService): Promise<ServiceState> {
+  const output = await runSystemctl("show", name, "--property=ActiveState,UnitFileState");
   if (output.includes("ActiveState=active")) {
     return "running";
   }
@@ -62,24 +77,28 @@ export async function keepRunningAfterLogout(): Promise<boolean> {
   return exitCode === 0;
 }
 
-export function toServiceName(folderId: string): string {
-  return `${INSTALL_NAME}@${folderId}`;
+export function toFolderService(folderId: string): BackgroundService {
+  return {
+    name: `${INSTALL_NAME}@${folderId}`,
+    unitFileName: `${INSTALL_NAME}@.service`,
+    description: "Sync Notes folder sync",
+    programArguments: "run-service %i",
+  };
 }
 
-function readUnit(): string | null {
-  try {
-    return readFileSync(UNIT_PATH, "utf8");
-  } catch {
-    return null;
-  }
+/** The path of this program changes when the person moves it. */
+async function writeUnit(service: BackgroundService): Promise<void> {
+  mkdirSync(UNIT_FOLDER_PATH, { recursive: true });
+  writeFileSync(join(UNIT_FOLDER_PATH, service.unitFileName), makeUnit(service));
+  await runSystemctl("daemon-reload");
 }
 
-function makeUnit(): string {
+function makeUnit({ description, programArguments }: BackgroundService): string {
   return `[Unit]
-Description=Sync Notes folder sync
+Description=${description}
 
 [Service]
-ExecStart=${findProgram().map(quoteForUnit).join(" ")} run-service %i
+ExecStart=${findProgram().map(quoteForUnit).join(" ")} ${programArguments}
 Restart=on-failure
 RestartSec=5
 RestartPreventExitStatus=2

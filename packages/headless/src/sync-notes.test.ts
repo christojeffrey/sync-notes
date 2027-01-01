@@ -16,19 +16,27 @@ mkdir -p "$units"
 command="$1"
 shift
 [ "$1" = "--now" ] && shift
-id="\${1#*@}"
+case "$1" in
+  *@*) id="\${1#*@}"; unit="\${1%%@*}@.service" ;;
+  *) id="$1"; unit="$1.service" ;;
+esac
 is_running() { [ -f "$units/$id.pid" ] && kill -0 "$(cat "$units/$id.pid")" 2>/dev/null; }
 start() {
   is_running && return
-  line="$(sed -n 's/^ExecStart=//p' "$HOME/.config/systemd/user/sync-notes-dev@.service" | sed "s/%i/$id/")"
+  line="$(sed -n 's/^ExecStart=//p' "$HOME/.config/systemd/user/$unit" | sed "s/%i/$id/")"
   (eval "exec $line") > "$units/$id.log" 2>&1 < /dev/null &
   echo $! > "$units/$id.pid"
 }
-stop() { is_running && kill "$(cat "$units/$id.pid")"; rm -f "$units/$id.pid"; }
+stop() {
+  is_running && kill "$(cat "$units/$id.pid")"
+  while is_running; do sleep 0.05; done
+  rm -f "$units/$id.pid"
+}
 case "$command" in
   enable) touch "$units/$id.enabled"; start ;;
   disable) rm -f "$units/$id.enabled"; stop ;;
   stop) stop ;;
+  restart) stop; start ;;
   show)
     is_running && echo ActiveState=active || echo ActiveState=inactive
     [ -f "$units/$id.enabled" ] && echo UnitFileState=enabled || echo UnitFileState=disabled ;;
@@ -37,10 +45,12 @@ exit 0
 `;
 
 let homePath: string;
+let serverPort: number;
 const cleanups: (() => unknown)[] = [];
 
 beforeEach(() => {
   homePath = realpathSync(mkdtempSync(join(tmpdir(), "sync-notes-command-")));
+  serverPort = findFreePort();
   writeProgram("systemctl", FAKE_SYSTEMCTL);
   writeProgram("loginctl", "#!/bin/sh\necho Linger=yes\n");
   writeProgram("tailscale", "#!/bin/sh\nexit 1\n");
@@ -202,6 +212,19 @@ test("status says why a folder does not sync, and a folder that is gone can be f
   expect(removed.exitCode).toBe(0);
 }, COMMAND_TIMEOUT_MILLIS);
 
+test("status gives the reason of a sync that is about to stop", async () => {
+  const folderPath = makeFolder("projects", {});
+  await setUp(folderPath, "Work", startServer());
+  const statePath = join(homePath, ".local/state/sync-notes-dev");
+  const [folderId] = readdirSync(statePath);
+  writeFileSync(join(statePath, folderId!, "status.json"), JSON.stringify({ kind: "stopped", reason: "The folder is gone." }));
+
+  const status = await run(homePath, ["status"]);
+
+  expect(status.output).toContain("Not connected");
+  expect(status.output).toContain("The folder is gone.");
+}, COMMAND_TIMEOUT_MILLIS);
+
 test("setup refuses the home folder and a folder inside a synced one", async () => {
   const address = startServer();
   const folderPath = makeFolder("projects", { "deep/Plan.md": "First" });
@@ -217,12 +240,55 @@ test("setup refuses the home folder and a folder inside a synced one", async () 
   expect(again.errorOutput).toContain("already syncs as Work");
 }, COMMAND_TIMEOUT_MILLIS);
 
+test("the server keeps its notes and its password when it goes off, on and restarts", async () => {
+  const address = `localhost:${serverPort}`;
+  const turnedOn = await run(homePath, ["server", "on"], [PASSWORD]);
+  expect({ exitCode: turnedOn.exitCode, errorOutput: turnedOn.errorOutput }).toEqual({ exitCode: 0, errorOutput: "" });
+  expect(turnedOn.output).toContain("✓ The server is on");
+  expect(statSync(join(homePath, ".config/sync-notes-dev/server-password")).mode & 0o777).toBe(0o600);
+  const firstPath = makeFolder("first", { "Plan.md": "First" });
+  await setUp(firstPath, "Work", address);
+
+  expect((await run(homePath, ["server", "off"])).output).toContain("✓ The server is off");
+  expect((await run(homePath, ["server"])).output).toContain("The server is off");
+  const turnedOnAgain = await run(homePath, ["server", "on"]);
+  expect(turnedOnAgain.exitCode).toBe(0);
+  const restarted = await run(homePath, ["restart"]);
+
+  expect(restarted.output).toContain("✓ Restarted the server and 1 folder");
+  const secondPath = makeFolder("second", {});
+  await setUp(secondPath, "Work", address);
+  await waitForFile(join(secondPath, "Plan.md"), "First");
+}, COMMAND_TIMEOUT_MILLIS);
+
+test("after a new server password, a folder syncs again once it has that password", async () => {
+  await run(homePath, ["server", "on"], [PASSWORD]);
+  const folderPath = makeFolder("projects", { "Plan.md": "First" });
+  await setUp(folderPath, "Work", `localhost:${serverPort}`);
+
+  const changed = await run(homePath, ["server", "password"], ["new-password"]);
+  expect(changed.output).toContain("✓ The password is changed");
+  await waitForStatus("Not connected");
+  expect((await run(folderPath, ["set", "password"], ["new-password"])).output).toContain("✓ The password is changed");
+  await waitForStatus("Connected   1 note");
+}, COMMAND_TIMEOUT_MILLIS);
+
+test("server on refuses while another server uses this computer", async () => {
+  const otherServer = Bun.serve({ port: serverPort, fetch: () => new Response("sync-notes relay") });
+  cleanups.push(() => otherServer.stop(true));
+
+  const refused = await run(homePath, ["server", "on"], [PASSWORD]);
+
+  expect(refused.exitCode).toBe(1);
+  expect(refused.errorOutput).toContain("Another Sync Notes server already runs on this computer.");
+}, COMMAND_TIMEOUT_MILLIS);
+
 type CommandResult = { exitCode: number; output: string; errorOutput: string };
 
 async function run(currentPath: string, commandArguments: string[], answers: string[] = []): Promise<CommandResult> {
   const command = Bun.spawn([process.execPath, join(import.meta.dir, "sync-notes.ts"), ...commandArguments], {
     cwd: currentPath,
-    env: { HOME: homePath, PATH: `${join(homePath, "programs")}:/usr/bin:/bin` },
+    env: { HOME: homePath, SYNC_NOTES_TEST_PORT: String(serverPort), PATH: `${join(homePath, "programs")}:/usr/bin:/bin` },
     stdin: new Blob([answers.map((answer) => `${answer}\n`).join("")]),
     stdout: "pipe",
     stderr: "pipe",
@@ -245,6 +311,13 @@ function makeServer(database: Database): ReturnType<typeof startSyncServer> {
   const server = startSyncServer({ port: 0, password: PASSWORD, database, blobFolderPath: makeFolder(`blobs-${crypto.randomUUID()}`, {}) });
   cleanups.push(() => server.stop(true));
   return server;
+}
+
+function findFreePort(): number {
+  const server = Bun.serve({ port: 0, fetch: () => new Response() });
+  const port = server.port!;
+  server.stop(true);
+  return port;
 }
 
 function makeFolder(name: string, files: Record<string, string>): string {

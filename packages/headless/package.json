@@ -6,9 +6,7 @@
     "sync-notes": "./src/sync-notes.ts"
   },
   "dependencies": {
-    "@sync-notes/protocol": "workspace:*"
-  },
-  "devDependencies": {
+    "@sync-notes/protocol": "workspace:*",
     "@sync-notes/server": "workspace:*"
   }
 }

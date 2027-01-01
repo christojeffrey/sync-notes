@@ -4,6 +4,7 @@ import { CommandError } from "./command-error";
 import { changeSetting, describeSettings, forgetFolder, setUpFolder, turnOffFolder, turnOnFolder } from "./folder-commands";
 import { RELEASE_VERSION } from "./install-name";
 import { runService } from "./service";
+import { restartEverything, runServer, runServerCommand } from "./server-commands";
 import { describeAllFolders } from "./status-command";
 import { Terminal } from "./terminal";
 
@@ -14,6 +15,12 @@ const HELP = `Sync a folder with your other devices.
   set       Change one setting
   on, off   Start or stop syncing this folder
   remove    Forget this folder. Your notes stay.
+
+  server on, off    Start or stop the server on this computer
+  server status     Show the addresses of the server
+  server password   Change the password of the server
+
+  restart   Use the new version after an update
   version   Show the installed version
 
 Examples:
@@ -45,6 +52,12 @@ async function runCommand(): Promise<void> {
   if (command === "run-service" && values.length === 1) {
     return runService(values[0]!);
   }
+  if (command === "run-server" && values.length === 0) {
+    return runServer();
+  }
+  if (command === "server" && values.length <= 1) {
+    return runServerCommand(values[0] ?? "status", terminal);
+  }
   if (command !== "set" && values.length > 0) {
     throw new CommandError(`sync-notes ${command} takes no "${values[0]}". See all commands:  sync-notes`);
   }
@@ -63,6 +76,8 @@ async function runCommand(): Promise<void> {
       return turnOffFolder(folder, terminal);
     case "remove":
       return forgetFolder(folder, terminal);
+    case "restart":
+      return restartEverything(terminal);
     case "version":
       return terminal.print(RELEASE_VERSION ?? "Runs from the source code");
     default:

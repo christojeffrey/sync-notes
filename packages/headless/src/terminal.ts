@@ -28,8 +28,26 @@ export class Terminal {
     }
   }
 
-  /** Shows a dot for each character. */
+  /** Asks until the answer is not empty. */
   async askPassword(label: string): Promise<string> {
+    let password = "";
+    while (password === "") {
+      password = await this.readPassword(label);
+    }
+    return password;
+  }
+
+  async confirm(question: string): Promise<boolean> {
+    const answer = await this.ask(`${question} (y/N)`);
+    return ["y", "yes"].includes(answer.toLowerCase());
+  }
+
+  print(text = ""): void {
+    console.log(text);
+  }
+
+  /** Shows a dot for each character. */
+  private async readPassword(label: string): Promise<string> {
     const prompt = `${label}: `.padEnd(LABEL_WIDTH);
     if (!process.stdin.isTTY) {
       return this.readScriptLine(prompt);
@@ -74,15 +92,6 @@ export class Terminal {
       process.stdin.pause();
       process.stdout.write("\n");
     }
-  }
-
-  async confirm(question: string): Promise<boolean> {
-    const answer = await this.ask(`${question} (y/N)`);
-    return ["y", "yes"].includes(answer.toLowerCase());
-  }
-
-  print(text = ""): void {
-    console.log(text);
   }
 
   private async readScriptLine(prompt: string): Promise<string> {

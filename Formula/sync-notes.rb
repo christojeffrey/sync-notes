@@ -2,18 +2,18 @@
 class SyncNotes < Formula
   desc "Sync a folder of notes with your other devices"
   homepage "https://github.com/christojeffrey/sync-notes"
-  version "0.1.2"
+  version "0.1.3"
 
   depends_on :linux
 
   on_arm do
-    url "https://github.com/christojeffrey/sync-notes/releases/download/0.1.2/sync-notes-linux-arm64.tar.gz"
-    sha256 "8cd098836ede5157ba9e247a0fb4a5c7712947ee856dd1f3b876fec44bd54255"
+    url "https://github.com/christojeffrey/sync-notes/releases/download/0.1.3/sync-notes-linux-arm64.tar.gz"
+    sha256 "4636571c54abd08a199fe04967c2d9e211e44b39f133e55d8bf32fa5efc5188b"
   end
 
   on_intel do
-    url "https://github.com/christojeffrey/sync-notes/releases/download/0.1.2/sync-notes-linux-x64.tar.gz"
-    sha256 "19849394fc4aa0dcf78f38ac4c37d41b809f44bc4c12efb043e92d6b65dd53e0"
+    url "https://github.com/christojeffrey/sync-notes/releases/download/0.1.3/sync-notes-linux-x64.tar.gz"
+    sha256 "c6343f98bb82ae1c281d85f78dd5ba753c1499708a79c0204f17982fa9d56414"
   end
 
   def install
@@ -22,8 +22,8 @@ class SyncNotes < Formula
 
   def caveats
     <<~EOS
-      After an upgrade, run this in each synced folder to use the new version:
-        sync-notes off && sync-notes on
+      After an upgrade, use the new version with:
+        sync-notes restart
     EOS
   end
 

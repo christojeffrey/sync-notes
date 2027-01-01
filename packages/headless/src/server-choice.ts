@@ -135,7 +135,7 @@ function listSyncedFileIds(folderPath: string): string[] {
   return fileIds;
 }
 
-async function readPage(url: string): Promise<string> {
+export async function readPage(url: string): Promise<string> {
   const response = await fetch(url, { signal: AbortSignal.timeout(SEARCH_TIMEOUT_MILLIS) });
   return response.text();
 }
