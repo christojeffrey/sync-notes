@@ -2,7 +2,7 @@
 
 Sync a folder of notes between your devices through your own server. Use the Obsidian plugin, or go headless in the terminal.
 
-## Terminal (Linux)
+## Terminal
 
 ```bash
 brew tap christojeffrey/sync-notes https://github.com/christojeffrey/sync-notes
